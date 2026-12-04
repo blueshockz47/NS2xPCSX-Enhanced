@@ -4,15 +4,19 @@
 #include <cstring>
 #include <iostream>
 int main(int argc,char** argv){
- assert(argc==3);
+ assert(argc==3||argc==4);
+ const bool enhanced=argc==4;
  std::string err;
- if(!psx::open(argv[1],argv[2],argv[2],err)){std::cerr<<err<<'\n';return 1;}
+ if(!psx::open(argv[1],argv[2],argv[2],err,enhanced)){std::cerr<<err<<'\n';return 1;}
  unsigned frames=0;size_t audio=0;
  for(unsigned i=0;i<60;++i){
    psx::tick({});const auto& pic=psx::picture();
    if(pic.w&&pic.h){assert(pic.pixels.size()==pic.w*pic.h);++frames;}
    audio+=psx::audio().size()/2;
  }
+ const auto& picture=psx::picture();
+ assert(picture.w==(enhanced?640u:320u)&&picture.h==(enhanced?480u:240u));
+ std::cout<<"PCSX GPU rendered "<<picture.w<<"x"<<picture.h<<(enhanced?" at 2x":" at native resolution")<<'\n';
  const auto* ram=static_cast<const unsigned char*>(retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM));
  assert(ram&&retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM)>0x1237);
  assert(std::memcmp(ram+0x1234,"\x78\x56\x34\x12",4)==0);

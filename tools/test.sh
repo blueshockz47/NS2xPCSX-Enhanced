@@ -29,3 +29,4 @@ python3 tools/make_fixture.py "$tmp/fixture.exe"
 "$tmp/core" "$tmp/fixture.exe" "$tmp"
 python3 tools/make_fixture.py "$tmp/fixture.iso"
 "$tmp/core" "$tmp/fixture.iso" "$tmp"
+"$tmp/core" "$tmp/fixture.iso" "$tmp" enhanced

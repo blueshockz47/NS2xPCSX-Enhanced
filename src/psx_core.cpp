@@ -107,10 +107,12 @@ int16_t inputState(unsigned port,unsigned device,unsigned index,unsigned id) {
  return 0;
 }
 }
-bool open(const std::string& path,const std::string& system,const std::string& save,std::string& error) {
+bool open(const std::string& path,const std::string& system,const std::string& save,std::string& error, bool enhanced) {
  close();
  sys=system;saveDir=save;px=RETRO_PIXEL_FORMAT_0RGB1555;frameRate=60;sampleRate=44100;
- opts={{"pcsx_rearmed_drc","disabled"},{"pcsx_rearmed_frameskip","disabled"}};
+ opts={{"pcsx_rearmed_drc","disabled"},{"pcsx_rearmed_frameskip","disabled"},
+       {"pcsx_rearmed_neon_enhancement_enable",enhanced?"enabled":"disabled"},
+       {"pcsx_rearmed_neon_enhancement_no_main","disabled"}};
  frame.pixels.reserve(maxW*maxH);sound.reserve(maxAudio);
  if(retro_api_version()!=RETRO_API_VERSION){error="Incompatible core API";return false;}
  retro_set_environment(env);retro_set_video_refresh(video);retro_set_audio_sample(sample);

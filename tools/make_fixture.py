@@ -10,8 +10,19 @@ def exe_bytes():
     for off, value in ((0x10,0x80010000),(0x18,0x80010000),(0x1C,2048),(0x30,0x801fff00)):
         struct.pack_into("<I", exe, off, value)
     # Write 0x12345678 to guest RAM at 0x80001234, then loop.
-    instructions = [0x3c088000, 0x3c091234, 0x35295678, 0xad091234, 0x08004004, 0x00000000]
-    struct.pack_into("<6I",exe,2048,*instructions)
+    instructions = [0x3c088000, 0x3c091234, 0x35295678, 0xad091234, 0x3c081f80]
+    def gpu(port, value):
+        instructions.extend((0x3c090000 | (value >> 16),
+                             0x35290000 | (value & 0xffff), 0xad090000 | port))
+    # Original GPU fixture: NTSC 320x240 display, then draw a flat triangle.
+    # GP1 is 1F801814, GP0 is 1F801810.
+    for command in (0x08000001, 0x05000000, 0x06C60260, 0x07042010, 0x03000000):
+        gpu(0x1814, command)
+    for command in (0xE3000000, 0xE403BD3F, 0x20EC8033, 0x00200018, 0x00300102, 0x00CC003E):
+        gpu(0x1810, command)
+    loop=0x80010000+4*len(instructions)
+    instructions.extend((0x08000000 | ((loop >> 2) & 0x03ffffff),0))
+    struct.pack_into(f"<{len(instructions)}I",exe,2048,*instructions)
     return exe
 
 def dual16(n):

@@ -8,7 +8,7 @@
 namespace psx {
 struct Picture { std::vector<uint32_t> pixels; unsigned w=0,h=0; };
 struct Pad { unsigned digital=0; int16_t lx=0,ly=0,rx=0,ry=0; };
-bool open(const std::string& path, const std::string& system, const std::string& save, std::string& error);
+bool open(const std::string& path, const std::string& system, const std::string& save, std::string& error, bool enhanced=false);
 void close();
 bool active();
 std::string discSerial();

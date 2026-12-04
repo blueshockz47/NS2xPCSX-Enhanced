@@ -4,11 +4,11 @@
 
 PlayStation (PS1) emulator for **Nintendo Switch 2** running in **kaiHEN**. Browse your games from the SD card or NAS with a controller or touchscreen.
 
-**Current test build: v0.1.2.** The Switch 2 build and automated checks passed. Real-game performance, compatibility, and live NAS play still need hardware testing.
+**Current test build: v0.1.3.** The Switch 2 build and automated checks passed. Real-game performance, compatibility, and live NAS play still need hardware testing.
 
 ## Quick start
 
-1. Copy the `switch` folder from `NS2xPCSX-v0.1.2-test.zip` to the root of your SD card. The app should be at `/switch/NS2xPCSX/NS2xPCSX.nro`. If you already have the app, replace only the `.nro` to keep your saves and settings.
+1. Copy the `switch` folder from `NS2xPCSX-v0.1.3-test.zip` to the root of your SD card. The app should be at `/switch/NS2xPCSX/NS2xPCSX.nro`. If you already have the app, replace only the `.nro` to keep your saves and settings.
 2. Put your own **512 KiB PS1 BIOS dump** in `/switch/NS2xPCSX/bios/`. Recommended filenames: `scph5500.bin`, `scph5501.bin`, or `scph5502.bin`.
 3. Put your own game images in `/roms/ps1/`. The library reads **CHD, CUE/BIN, PBP, and ISO**. For CUE/BIN, keep the files together and select the CUE.
 4. Open **NS2xPCSX** in kaiHEN. Try one local game before setting up the NAS.
@@ -18,9 +18,9 @@ No game images or BIOS files are included. If you don't have the test ZIP, see [
 ## Using the emulator
 
 - **Library:** Press **A** or double-tap to play. Press **+** to switch between list and grid, **L/R** to page, **ZL/ZR** to change category, and **Y** for settings. Tap **Search** or press **−** to open the keyboard.
-- **Pause menu:** Hold **L + R**, then press **+** to change screen size, save or load a state, use cheats, reset, or return to the library.
+- **Pause menu:** Hold **L + R**, then press **+** to change screen size, crop a dark strip at the top, save or load a state, use cheats, reset, or return to the library.
 - **Cover art:** Put a PNG or JPEG up to 1024 × 1024 in `/switch/NS2xPCSX/covers/`, using the game's filename without its extension. For example, `Example.chd` uses `Example.png`.
-- **Display:** In **Y → Settings**, choose **Game filter → 2x Bilinear** to soften jagged edges or leave it at **Nearest** for crisp pixels. **FPS counter** shows measured emulation speed versus the game's target, not the display refresh rate. Both options are off by default.
+- **Display:** In **Y → Settings**, choose **Game filter → 2x Bilinear** to soften jagged edges or leave it at **Nearest** for crisp pixels. **FPS counter** shows measured emulation speed versus the game's target, not the display refresh rate. Both options are off by default. **3D resolution → 2x Enhanced** renders compatible low-resolution PS1 scenes at twice the internal resolution without switching your screen-size mode. Leave **Game filter** on **Nearest** for a sharper image. This can cost performance and typically won’t improve existing 2D assets or high-resolution modes.
 - **Appearance:** OLED Black is the default for new installs. Your saved theme stays unchanged when you update.
 
 <details>
@@ -54,6 +54,8 @@ In the library, open **Y → Refresh NAS library**, then switch to the **NAS** c
 </details>
 
 ## Troubleshooting
+
+If a game has a dark strip inside the picture, try **Pause → Top crop**, starting at **2%** and increasing only if needed. This trims game pixels from the top edge; leave it off for games without a border. It does not remove bars added by a screen-size mode.
 
 If a game doesn't launch, check the BIOS and game paths above. For CUE/BIN, check that the filenames listed in the CUE match the files on your SD card. If you're reporting a problem, include the game, region, format, and `/switch/NS2xPCSX/launch.log`. To get an FPS reading, play uninterrupted for about eight seconds before checking the log.
 

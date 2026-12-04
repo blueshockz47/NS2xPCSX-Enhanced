@@ -106,7 +106,8 @@ struct App {
  ns2ui::ScalePlan gameScale;
  ns2ui::Bilinear2xPlan bilinearScale;
  ns2ui::FpsCounter fpsDisplay;
- bool bilinear=false,showFps=false;
+ bool bilinear=false,showFps=false,enhanced=false;
+ int topCrop=0;
  u64 fpsStart=0;unsigned fpsFrames=0;bool fpsLogged=false;
  static u64 now(){return armTicksToNs(armGetSystemTick());}
  const Palette& p() const{return themes[theme];}
@@ -342,19 +343,19 @@ struct App {
    strip(245,79,790,3,pale(c.bg)?0x65439d:0xc88bff,c.accent);
    text(259,131,34,paused?"Game paused":"Settings",c.fg);
    text(260,157,18,paused?clean(stem(playing.name)):"Customize NS2xPCSX and manage your library",c.dim,734);
-   const vector<string> labels=paused?vector<string>{"Resume game","Game screen size","Save state","Load state","Cheats","Reset game","Return to library"}:
-       vector<string>{"Theme","Game audio","Game screen size","Touch controls","Game filter","FPS counter","Refresh NAS library","Rescan cover art"};
-   const vector<string> values=paused?vector<string>{"",ns2ui::screenNames[screenSize],"","","","",""}:
-       vector<string>{c.name,sound?"On":"Off",ns2ui::screenNames[screenSize],touchEnabled?"On":"Off",bilinear?"2x Bilinear":"Nearest",showFps?"On":"Off","",""};
+   const vector<string> labels=paused?vector<string>{"Resume game","Game screen size","Top crop","Save state","Load state","Cheats","Reset game","Return to library"}:
+       vector<string>{"Theme","Game audio","Game screen size","Touch controls","Game filter","FPS counter","3D resolution","Refresh NAS library","Rescan cover art"};
+   const vector<string> values=paused?vector<string>{"",ns2ui::screenNames[screenSize],ns2ui::topCropNames[topCrop],"","","","",""}:
+       vector<string>{c.name,sound?"On":"Off",ns2ui::screenNames[screenSize],touchEnabled?"On":"Off",bilinear?"2x Bilinear":"Nearest",showFps?"On":"Off",enhanced?"2x Enhanced":"Native","",""};
    text(260,188,16,paused?"PLAY & SAVE":"DISPLAY & INPUT",c.accent);
-   const int split=paused?4:6;
-   text(260,paused?379:433,16,paused?"GAME SESSION":"LIBRARY",c.accent);
+   const int split=paused?5:7;
+   text(260,paused?387:453,16,paused?"GAME SESSION":"LIBRARY",c.accent);
    for(size_t i=0;i<labels.size();++i){
-     int y=199+static_cast<int>(i)*(paused?39:36)+(static_cast<int>(i)>=split?30:0);
-     rounded(260,y,760,paused?36:33,12,menu==static_cast<int>(i)?mix(c.sel,c.accent,49):c.panel);
-     if(menu==static_cast<int>(i))rounded(264,y+5,4,24,2,c.accent);
-     text(280,y+25,22,labels[i],c.fg,440);
-     if(!values[i].empty())text(762,y+25,20,values[i],c.fg,246);
+     int y=199+static_cast<int>(i)*33+(static_cast<int>(i)>=split?31:0);
+     rounded(260,y,760,30,10,menu==static_cast<int>(i)?mix(c.sel,c.accent,49):c.panel);
+     if(menu==static_cast<int>(i))rounded(264,y+5,4,20,2,c.accent);
+     text(280,y+22,21,labels[i],c.fg,440);
+     if(!values[i].empty())text(762,y+22,19,values[i],c.fg,246);
    }
    if(now()<noteUntil)text(262,paused?557:552,18,notice,c.accent,718);
    rect(260,569,760,1,c.line);
@@ -570,8 +571,9 @@ struct App {
    if(!hasBios()){say("Add your PS1 BIOS to the app's bios folder");mark("BIOS file missing");cleanCache();return;}
    string err;
    try{
-     if(!psx::open(path,biosdir,saves,err)){mark("core load rejected disc");say(err);cleanCache();return;}
-     core=true;playing=g;cheats.clear();cheatSerial.clear();cheatsLoaded=cheatsUsed=false;mark("core loaded");
+     if(!psx::open(path,biosdir,saves,err,enhanced)){mark("core load rejected disc");say(err);cleanCache();return;}
+     core=true;playing=g;cheats.clear();cheatSerial.clear();cheatsLoaded=cheatsUsed=false;
+     mark(enhanced?"core loaded: 2x enhanced 3D requested":"core loaded: native 3D");
      const auto hash=crc32(0,reinterpret_cast<const uint8_t*>(g.id.data()),g.id.size());
      char id[16];snprintf(id,sizeof id,"%08lx",static_cast<unsigned long>(hash));
      saveBase=saves+"/"+string(id)+(g.nas?".nas":".sd");
@@ -707,7 +709,7 @@ struct App {
    }
    if(mode==Mode::Settings||mode==Mode::Pause){
      bool pause=mode==Mode::Pause;
-     const int count=pause?7:8;
+     const int count=pause?8:9;
      if(press&HidNpadButton_Up)menu=(menu+count-1)%count;
      if(press&HidNpadButton_Down)menu=(menu+1)%count;
      if(press&HidNpadButton_B || ((press&HidNpadButton_A)&&pause&&menu==0)){
@@ -719,28 +721,35 @@ struct App {
      if(menu==(pause?1:2)&&(press&(HidNpadButton_A|HidNpadButton_Left|HidNpadButton_Right))){
        screenSize=(screenSize+((press&HidNpadButton_Left)?2:1))%3;return;
      }
-     if(!pause&&(menu==4||menu==5)&&(press&(HidNpadButton_A|HidNpadButton_Left|HidNpadButton_Right))){
-       if(menu==4)bilinear=!bilinear;else showFps=!showFps;
+     if(pause&&menu==2&&(press&(HidNpadButton_A|HidNpadButton_Left|HidNpadButton_Right))){
+       topCrop=(topCrop+((press&HidNpadButton_Left)?3:1))%4;
+       saveUi();
+       say(topCrop?"Top crop applied to the game picture":"Top crop off");
+       return;
+     }
+     if(!pause&&(menu==4||menu==5||menu==6)&&(press&(HidNpadButton_A|HidNpadButton_Left|HidNpadButton_Right))){
+       if(menu==4)bilinear=!bilinear;else if(menu==5)showFps=!showFps;
+       else {enhanced=!enhanced;say(enhanced?"2x 3D rendering will apply at next game launch":"Native 3D rendering selected");}
        saveUi();
        return;
      }
      if(press&HidNpadButton_A){
        if(pause){
-         if(menu==2||menu==3){
-           try{say(cheatsUsed?"Saving is paused for this cheat session":state(menu==2)?(menu==2?"State saved":"State loaded"):"Save state unavailable");}
+         if(menu==3||menu==4){
+           try{say(cheatsUsed?"Saving is paused for this cheat session":state(menu==3)?(menu==3?"State saved":"State loaded"):"Save state unavailable");}
            catch(...){say("Save state could not be processed");}
          }
-         if(menu==4){
+         if(menu==5){
            try{openCheats();}catch(...){say("Cheat catalog could not be opened.");}
          }
-         if(menu==5){psx::reset();say("Game reset");}
-         if(menu==6)stopGame();
+         if(menu==6){psx::reset();say("Game reset");}
+         if(menu==7)stopGame();
        }else{
          if(menu==0)theme=(theme+1)%std::size(themes);
          if(menu==1)sound=!sound;
          if(menu==3){touchEnabled=!touchEnabled;touchGate.suspend();pendingTouch.clear();}
-         if(menu==6)refreshNas();
-         if(menu==7){art.clear();say("Cover cache refreshed");}
+         if(menu==7)refreshNas();
+         if(menu==8){art.clear();say("Cover cache refreshed");}
        }
      }
      return;
@@ -828,7 +837,7 @@ struct App {
    if(std::getline(f,line)){
      const auto c=ns2ui::UiConfig::parse(line,std::size(themes));
      grid=c.grid;sound=c.sound;theme=c.theme;touchEnabled=c.touch;screenSize=c.screen;
-     bilinear=c.bilinear;showFps=c.fps;
+     bilinear=c.bilinear;showFps=c.fps;topCrop=c.topCrop;enhanced=c.enhanced;
    }
    int total=0;while(total++<256&&std::getline(f,line)){
      if(line.size()>2048)continue;
@@ -837,7 +846,7 @@ struct App {
    }
  }
  void saveUi(){
-   string out=ns2ui::UiConfig{grid,sound,touchEnabled,bilinear,showFps,theme,screenSize}.line()+"\n";
+   string out=ns2ui::UiConfig{grid,sound,touchEnabled,bilinear,showFps,theme,screenSize,topCrop,enhanced}.line()+"\n";
    auto put=[&](const string& id,const char* prefix){if(id.find('\n')==string::npos&&out.size()<65536)out+=prefix+id+"\n";};
    for(const auto& f:favorites)put(f,"F ");for(const auto& r:recent)put(r,"R ");
    writeSafe(home+"/enhanced-ui.txt",out.data(),out.size());
@@ -868,8 +877,11 @@ struct App {
          rect(0,0,W,r.y,0x070b11);rect(0,r.y+r.h,W,H-r.y-r.h,0x070b11);
          rect(0,r.y,r.x,r.h,0x070b11);rect(r.x+r.w,r.y,W-r.x-r.w,r.h,0x070b11);
          auto* target=buf+r.y*stride+r.x;
-         if(bilinear)bilinearScale.draw(image.pixels.data(),image.w,image.h,target,stride,r.w,r.h);
-         else gameScale.draw(image.pixels.data(),image.w,image.h,target,stride,r.w,r.h);
+         const int trim=ns2ui::topCropRows(topCrop,image.h);
+         const auto* source=image.pixels.data()+static_cast<size_t>(trim)*image.w;
+         const int visibleH=static_cast<int>(image.h)-trim;
+         if(bilinear)bilinearScale.draw(source,image.w,visibleH,target,stride,r.w,r.h);
+         else gameScale.draw(source,image.w,visibleH,target,stride,r.w,r.h);
        }else rect(0,0,W,H,0x070b11);
        if(mode==Mode::Pause)drawMenu(true);else if(mode==Mode::Cheats)drawCheats();else if(mode==Mode::Playing&&frames>0){drawLaunchHint();drawFps();}
      } else {drawLibrary();if(mode==Mode::Settings)drawMenu(false);}

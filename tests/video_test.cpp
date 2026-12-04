@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "psx_video.h"
 #include "psx_ui_config.h"
+#include "screen_size.h"
 #include <cmath>
 #include <algorithm>
 #include <cassert>
@@ -49,8 +50,24 @@ int main(){
  assert(old.grid&&!old.sound&&old.theme==4&&old.touch&&old.screen==2&&!old.bilinear&&!old.fps);
  old.bilinear=old.fps=true;
  auto restored=ns2ui::UiConfig::parse(old.line(),9);
- assert(restored.bilinear&&restored.fps&&restored.line()=="1041211");
+ assert(restored.bilinear&&restored.fps&&restored.line()=="104121100");
  assert(ns2ui::UiConfig::parse("",9).theme==1);
+ auto legacy=ns2ui::UiConfig::parse("1041211",9);
+ assert(legacy.bilinear&&legacy.fps&&!legacy.enhanced&&legacy.topCrop==0);
+ legacy.topCrop=2;legacy.enhanced=true;
+ auto current=ns2ui::UiConfig::parse(legacy.line(),9);
+ assert(current.topCrop==2&&current.enhanced&&current.line()=="104121121");
+ assert(ns2ui::topCropRows(0,240)==0&&ns2ui::topCropRows(1,240)==4);
+ assert(ns2ui::topCropRows(2,240)==12&&ns2ui::topCropRows(3,240)==19);
+ assert(ns2ui::topCropRows(2,480)==24&&ns2ui::topCropRows(4,240)==0);
+ std::vector<uint32_t> croppedInput(320*240,0xff2188ff),croppedOutput(1280*720);
+ std::fill_n(croppedInput.begin(),320*12,0xff000000);
+ const auto offset=320*ns2ui::topCropRows(2,240);
+ assert(scaler.draw(croppedInput.data()+offset,320,228,croppedOutput.data(),1280,1280,720));
+ assert(croppedOutput.front()==0xff2188ff&&croppedOutput.back()==0xff2188ff);
+ assert(filter.draw(croppedInput.data()+offset,320,228,croppedOutput.data(),1280,1280,720));
+ assert(croppedOutput.front()==0xff2188ff&&croppedOutput.back()==0xff2188ff);
+ std::cout<<"Overscan crop bounds, black border removal, and saved 2x settings passed\n";
  std::cout<<"2x Bilinear: 225 pixel-exact size combinations; FPS and settings migration passed\n";
  std::cout<<"Scale plan: 144 pixel-exact size combinations and stride padding passed\n";
 }
