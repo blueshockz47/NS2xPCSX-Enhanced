@@ -1,0 +1,739 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include <switch.h>
+#include "psx_smb.h"
+#include "psx_core.h"
+#include "touch_gate.h"
+#include "page.h"
+#include "menu_hint.h"
+#include "screen_size.h"
+#include "dpad_motion.h"
+#include "header_layout.h"
+#include "page_repeat.h"
+#include "exit_confirm.h"
+#include <cmath>
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <dirent.h>
+#include <fcntl.h>
+#include <fstream>
+#include <iomanip>
+#include <set>
+#include <sstream>
+#include <string>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include <zlib.h>
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_MAX_DIMENSIONS 1024
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
+using std::string;
+using std::vector;
+namespace {
+constexpr int W=1280,H=720;
+const string home="sdmc:/switch/NS2xPCSX", saves=home+"/enhanced-saves", coverdir=home+"/covers", biosdir=home+"/bios", cacheDir=home+"/cache";
+constexpr unsigned stateLimit=32*1024*1024;
+static bool fileRead(const string& path,vector<uint8_t>& out,size_t limit) {
+  out.clear();
+  std::ifstream f(path,std::ios::binary|std::ios::ate); if(!f) return false;
+  const auto n=f.tellg(); if(n<=0||static_cast<uint64_t>(n)>limit) return false;
+  out.resize(static_cast<size_t>(n)); f.seekg(0);
+  if(!f.read(reinterpret_cast<char*>(out.data()),n)){out.clear();return false;} return true;
+}
+static bool writeSafe(const string& path,const void* bytes,size_t size) {
+  string tmp=path+".tmp"; FILE* f=fopen(tmp.c_str(),"wb"); if(!f)return false;
+  bool ok=fwrite(bytes,1,size,f)==size && fflush(f)==0;
+  if(fclose(f)!=0)ok=false;
+  if(!ok||rename(tmp.c_str(),path.c_str())!=0){remove(tmp.c_str());return false;} return true;
+}
+static void mark(const char* stage,bool start=false) {
+  if(FILE* f=fopen((home+"/launch.log").c_str(),start?"wb":"ab")){
+    fprintf(f,"%s\n",stage); fflush(f); fclose(f);
+  }
+}
+static string lower(string s) {for(auto& c:s)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return s;}
+static string stem(const string& s){const auto p=s.rfind('.');return p==string::npos?s:s.substr(0,p);}
+static bool suffix(const string& s,const char* e){const auto n=strlen(e);return s.size()>n&&lower(s.substr(s.size()-n))==e;}
+static string clean(string s){for(char& c:s)if(static_cast<unsigned char>(c)<32)c=' ';return s;}
+struct Palette {uint32_t bg,panel,line,fg,dim,accent,sel; const char* name;};
+constexpr Palette themes[]={
+ {0x0c192b,0x152b43,0x46617c,0xe4f3ff,0xa7c2d9,0x42c7c9,0x244a65,"Midnight Ocean"},
+ {0x08090c,0x15161e,0x3f4350,0xf2f5fc,0xabb0bf,0x82bafa,0x263345,"OLED Black"},
+ {0x21162c,0x30213e,0x604e79,0xf4eaff,0xc0aacd,0xbc8df6,0x4c3766,"Classic Violet"},
+ {0xede7dc,0xf8f3ea,0xa39aed,0x28213d,0x544860,0x6357a8,0xd9cff3,"Retro Ivory"},
+ {0x0b0d12,0x151924,0x596987,0xeef1f7,0xb0bccf,0xff867b,0x2b3550,"Dark"},
+ {0xe9edf3,0xffffff,0x8190a7,0x182233,0x4b576a,0x2459a6,0xd9e6fa,"Light"},
+ {0x100c20,0x201637,0x655580,0xf2eaff,0xcbbedf,0x20d9ef,0x39235b,"Neon Cyber"},
+ {0x0b1510,0x14271b,0x50724c,0xd7f0cb,0xb0cba9,0x89e070,0x254b30,"Retro CRT"},
+ {0x090d20,0x141d3c,0x4d527e,0xf5f2ff,0xb6c1ed,0x51f6e1,0x233d67,"Vivid Arcade"}
+};
+struct Game {string name,path,id; bool nas=false;};
+struct Cover {string name; vector<uint32_t> px; int w=0,h=0;};
+struct App {
+ Framebuffer fb{}; bool fbUp=false, fsUp=false, socketUp=false;
+ FT_Library ft=nullptr; FT_Face face=nullptr,wordmarkFace=nullptr; PadState pad{}; uint32_t* buf=nullptr; unsigned stride=0;
+ vector<Game> local,nas, shown; vector<Cover> art; std::set<string> favorites; vector<string> recent;
+ string query,notice; u64 noteUntil=0, deadline=0, gameHintStarted=0; int selected=0,category=0,theme=4,menu=0; bool grid=true,quit=false,sound=true;
+ enum class Mode { Library, Settings, Playing, Pause }; Mode mode=Mode::Library;
+ enum class Job { None, Scan, Load }; Job job=Job::None;
+ Thread worker{}; std::atomic<bool> done{false}; bool success=false; ns2smb::Config cfg; Game queued{}, playing{};
+ vector<string> names; string saveBase,remotePath; bool core=false; uint32_t cardCrc=0;
+ std::atomic<uint64_t> transferAt{0},transferTotal{0}; std::atomic<bool> cancelTransfer{false};
+ int frames=0; bool audioOn=false, attemptedAudio=false; int audioCursor=0;
+ alignas(4096) std::array<std::array<int16_t,2048>,4> audioMemory{};
+ AudioOutBuffer audioBuffer[4]{}; bool busy[4]{};
+ ns2ui::TouchGate touchGate; bool touchEnabled=true, pendingSearch=false; string pendingTouch;
+ ns2ui::DpadMotion badgeMotion; ns2ui::PageRepeat pageRepeat; ns2ui::ExitConfirm exitConfirm; float badgeX=0,badgeY=0; u64 badgeTick=0;
+ int screenSize=1; double resampleCarry=0;
+ static u64 now(){return armTicksToNs(armGetSystemTick());}
+ const Palette& p() const{return themes[theme];}
+ static uint32_t pixel(uint32_t c){return 0xff000000u|((c&255)<<16)|(c&0xff00)|((c>>16)&255);}
+ void rect(int x,int y,int w,int h,uint32_t c) {
+   int x2=std::min(W,x+w),y2=std::min(H,y+h);x=std::max(0,x);y=std::max(0,y);
+   if(x>=x2||y>=y2)return;
+   for(int yy=y;yy<y2;++yy)std::fill(buf+yy*stride+x,buf+yy*stride+x2,pixel(c));
+ }
+ static uint32_t blend(uint32_t dst,uint32_t c,unsigned a){
+   const unsigned r=((c>>16)*a+(dst&255)*(255-a))/255;
+   const unsigned g=(((c>>8)&255)*a+((dst>>8)&255)*(255-a))/255;
+   const unsigned b=((c&255)*a+((dst>>16)&255)*(255-a))/255;
+   return 0xff000000u|r|(g<<8)|(b<<16);
+ }
+ void overlay(int x,int y,int w,int h,uint32_t c,unsigned opacity){
+   if(!opacity)return;
+   if(opacity>=255){rect(x,y,w,h,c);return;}
+   int x2=std::min(W,x+w),y2=std::min(H,y+h);
+   for(int yy=std::max(0,y);yy<y2;++yy)for(int xx=std::max(0,x);xx<x2;++xx){
+     auto& dst=buf[yy*stride+xx];dst=blend(dst,c,opacity);
+   }
+ }
+ int text(int x,int y,int size,const string& s,uint32_t c,int maxw=1200,unsigned opacity=255,
+          FT_Face custom=nullptr,FT_Int32 loadFlags=FT_LOAD_DEFAULT){
+   FT_Face font=custom?custom:face;
+   if(!font||FT_Set_Pixel_Sizes(font,0,size)!=0)return x;
+   const int edge=x+maxw;
+   for(unsigned char k:s){
+     if(k>=128)k='?';
+     if(FT_Load_Char(font,k,FT_LOAD_RENDER|loadFlags)!=0)continue;
+     auto* g=font->glyph; if(x+static_cast<int>(g->advance.x>>6)>edge)break;
+     FT_Bitmap& b=g->bitmap;
+     const int sx=x+g->bitmap_left,sy=y-g->bitmap_top;
+     for(unsigned yy=0;yy<b.rows;++yy)for(unsigned xx=0;xx<b.width;++xx){
+       int ax=sx+xx,ay=sy+yy; if(ax<0||ax>=W||ay<0||ay>=H)continue;
+       unsigned a=b.buffer[yy*b.pitch+xx]*opacity/255; if(!a)continue;
+       auto& dst=buf[ay*stride+ax];dst=blend(dst,c,a);
+     }
+     x+=g->advance.x>>6;
+   }
+   return x;
+ }
+ void say(const string& msg){notice=msg;noteUntil=now()+4500000000ULL;}
+ void scale(const uint32_t* data,int iw,int ih,int x,int y,int ow,int oh){
+   if(!data||iw<=0||ih<=0||ow<=0||oh<=0||x<0||y<0||x+ow>W||y+oh>H)return;
+   for(int yy=0;yy<oh;++yy){const auto* row=data+(yy*ih/oh)*iw;auto* dst=buf+(y+yy)*stride+x;
+     for(int xx=0;xx<ow;++xx)dst[xx]=row[xx*iw/ow];}
+ }
+ const Cover& cover(const Game& g) {
+   auto found=std::find_if(art.begin(),art.end(),[&](const Cover& a){return a.name==g.name;});
+   if(found!=art.end())return *found;
+   if(art.size()>=16)art.erase(art.begin()); art.push_back(Cover{g.name,{},0,0}); auto& a=art.back();
+   for(const auto* e:{".png",".jpg",".jpeg"}) {
+     vector<uint8_t> d;
+     if(!fileRead(coverdir+"/"+stem(g.name)+e,d,4*1024*1024))continue;
+     int x=0,y=0,ch=0;
+     if(!stbi_info_from_memory(d.data(),d.size(),&x,&y,&ch)||x<=0||y<=0||x>1024||y>1024)continue;
+     auto* img=stbi_load_from_memory(d.data(),d.size(),&x,&y,&ch,4);
+     if(!img)continue;
+     a.w=x;a.h=y;a.px.resize(static_cast<size_t>(x)*y);
+     memcpy(a.px.data(),img,a.px.size()*4);stbi_image_free(img);break;
+   }
+   return a;
+ }
+ void coverBox(const Game& g,int x,int y,int w,int h) {
+   rect(x,y,w,h, p().bg);const auto& a=cover(g);
+   if(a.px.empty()){rect(x+w/3,y+h/3,w/3,h/3,p().panel);text(x+w/3+5,y+h/2+6,15,"PCSX",p().dim);return;}
+   int dw=w,dh=h; if(w*a.h>h*a.w)dw=h*a.w/a.h;else dh=w*a.h/a.w;
+   scale(a.px.data(),a.w,a.h,x+(w-dw)/2,y+(h-dh)/2,dw,dh);
+ }
+ static uint32_t mix(uint32_t from,uint32_t to,unsigned a){
+   const auto at=[&](unsigned shift){return ((((from>>shift)&255)*(255-a)+((to>>shift)&255)*a+127)/255)<<shift;};
+   return at(16)|at(8)|at(0);
+ }
+ static bool pale(uint32_t color){
+   return 54*((color>>16)&255)+183*((color>>8)&255)+19*(color&255)>128*256;
+ }
+ void rounded(int x,int y,int w,int h,int radius,uint32_t color,unsigned opacity=255){
+   if(w<=0||h<=0)return; radius=std::min({radius,w/2,h/2});
+   if(radius<2){overlay(x,y,w,h,color,opacity);return;}
+   overlay(x,y+radius,w,h-2*radius,color,opacity);
+   for(int line=0;line<radius;++line){
+     const int distance=radius-line-1;
+     const int inset=radius-static_cast<int>(std::sqrt(radius*radius-distance*distance));
+     overlay(x+inset,y+line,w-inset*2,1,color,opacity);
+     overlay(x+inset,y+h-1-line,w-inset*2,1,color,opacity);
+   }
+ }
+ void strip(int x,int y,int w,int h,uint32_t left,uint32_t right){
+   constexpr int segments=36;
+   for(int i=0;i<segments;++i){
+     int l=w*i/segments,r=w*(i+1)/segments;
+     rect(x+l,y,r-l,h,mix(left,right,i*255/(segments-1)));
+   }
+ }
+ void sampleBadge(u64 held){
+   const auto s=padGetStickPos(&pad,0);const auto t=now();
+   const double dt=badgeTick&&t>=badgeTick?(t-badgeTick)/1e9:1./60.;
+   badgeTick=t;
+   const auto d=badgeMotion.step(held&HidNpadButton_Left,held&HidNpadButton_Right,held&HidNpadButton_Up,held&HidNpadButton_Down,
+                                  s.x/32767.0,s.y/32767.0,dt);
+   badgeX=d.x;badgeY=d.y;
+ }
+ void drawBadge(){
+   rounded(35,21,59,43,9,0x090c22);
+   rounded(34,18,59,43,9,0x5c71bb);
+   rounded(36,20,55,39,7,0x1b2b56);
+   const int dx=static_cast<int>(std::lround(badgeX*4)),dy=static_cast<int>(std::lround(badgeY*4));
+   const int x=54+dx,y=39+dy;
+   rounded(x-13,y-5,26,10,3,0x061124);
+   rounded(x-5,y-13,10,26,3,0x061124);
+   const auto active=(std::abs(badgeX)+std::abs(badgeY)>0.11f)?0x66ffe4u:0xbbcfffu;
+   rounded(x-12,y-5,24,8,2,active);
+   rounded(x-4,y-12,8,23,2,active);
+   rounded(74,41,7,7,3,0xff588f);
+   rounded(83,33,6,6,3,0xffa0bc);
+ }
+ void key(int x,int y,int w,const string& glyph,bool primary=false,unsigned a=255){
+   const auto k=primary?0x75ffe0u:(pale(p().panel)?0x303d69u:0xb6c7f5u);
+   rounded(x,y,w,31,8,k,a);
+   const int inset=glyph.size()==1?(w-11)/2:8;
+   text(x+inset,y+22,18,glyph,pale(k)?0x071429:0xffffff,w-inset-3,a);
+ }
+ void binding(int x,int y,int keyW,const string& button,const string& caption,int maxw,bool primary=false){
+   const auto field=mix(p().panel,primary?p().accent:p().line,primary?50:34);
+   rounded(x-6,y-5,maxw,41,13,field);
+   key(x,y,keyW,button,primary);
+   text(x+keyW+9,y+22,21,caption,p().fg,maxw-keyW-18);
+ }
+ int pageSize() const{return grid?12:10;}
+ void drawLibrary(){
+   const auto& c=p();rect(0,0,W,H,c.bg);
+   const bool light=pale(c.panel);
+   const uint32_t sea=light?0x005f7b:0x5fffe9, orchid=light?0x71319f:0xc989ff;
+   strip(0,0,W,120,mix(c.panel,orchid,32),mix(c.panel,sea,17));
+   strip(0,0,W,3,orchid,sea);
+   rect(0,120,W,2,mix(c.line,c.accent,80));
+   drawBadge();
+   FT_Face brand=wordmarkFace?wordmarkFace:face;
+   if(brand){
+     // Transform the vector outline before FreeType rasterizes it. This keeps
+     // the antialias coverage intact instead of shifting bitmap scanlines.
+     FT_Matrix italic{0x10000,0x2600,0,0x10000};
+     FT_Set_Transform(brand,&italic,nullptr);
+     constexpr FT_Int32 flags=FT_LOAD_NO_HINTING|FT_LOAD_NO_BITMAP|FT_LOAD_TARGET_NORMAL;
+     const int split=text(110,54,39,"NS2x",c.fg,100,255,brand,flags);
+     const int end=text(split+2,54,39,"PCSX",sea,127,255,brand,flags);
+     FT_Set_Transform(brand,nullptr,nullptr);
+     strip(111,61,std::max(1,end-111),2,orchid,sea);
+   }
+   rounded(319,27,118,28,10,mix(c.panel,orchid,49));
+   text(336,47,15,"ENHANCED",c.fg,96);
+   text(455,48,17,"PLAYSTATION LIBRARY",c.dim,286);
+   const char* tabs[]={"ALL GAMES","FAVOURITES","RECENT","NAS"};
+   key(ns2ui::Zl.x,76,ns2ui::Zl.w,"ZL");
+   for(int i=0;i<4;i++){
+     const auto t=ns2ui::category(i);
+     rounded(t.x,75,t.w,33,11,i==category?mix(c.sel,c.accent,95):c.bg);
+     if(i==category)rounded(t.x+8,102,t.w-16,3,1,c.accent);
+     text(t.x+10,98,17,tabs[i],c.fg,t.w-20);
+   }
+   key(ns2ui::Zr.x,76,ns2ui::Zr.w,"ZR");
+   const auto search=ns2ui::SearchBar;
+   rounded(search.x,ns2ui::searchTop,search.w,ns2ui::searchHeight,15,mix(c.line,c.accent,50));
+   rounded(search.x+2,ns2ui::searchTop+2,search.w-4,ns2ui::searchHeight-4,13,c.bg);
+   text(search.x+18,49,22,query.empty()?"Search your library":clean(query),c.fg,search.w-141);
+   if(touchEnabled)text(search.end()-117,48,16,"Tap to search",c.dim,104);
+   const int start=ns2ui::pageStart(selected,pageSize(),shown.size()),end=std::min(start+pageSize(),static_cast<int>(shown.size()));
+   const int pages=std::max(1,(static_cast<int>(shown.size())+pageSize()-1)/pageSize());
+   const auto pg=ns2ui::topRightCell(0),total=ns2ui::topRightCell(1),view=ns2ui::topRightCell(2);
+   for(auto cell:{view,pg,total})rounded(cell.x,74,cell.w,35,11,c.bg);
+   key(view.x+6,76,29,"+");
+   text(view.x+45,98,18,grid?"Grid view":"List view",c.fg,view.w-49);
+   text(pg.x+12,98,17,"Page "+std::to_string(start/pageSize()+1)+" / "+std::to_string(pages),c.dim,pg.w-24);
+   text(total.x+12,98,17,std::to_string(shown.size())+" games",c.dim,total.w-24);
+   if(shown.empty())text(61,231,28,job!=Job::None?"Contacting your NAS...":"No PlayStation games in this view",c.fg);
+   if(grid)for(int i=start;i<end;++i){
+     int n=i-start,x=34+n%4*306,y=139+n/4*174;
+     rounded(x,y,291,163,12,i==selected?c.accent:c.line);
+     rounded(x+2,y+2,287,159,10,i==selected?mix(c.sel,c.accent,37):c.panel);coverBox(shown[i],x+95,y+9,101,120);
+     text(x+12,y+151,18,clean(stem(shown[i].name)),c.fg,264);
+     if(shown[i].nas)text(x+236,y+28,13,"NAS",c.accent);
+   } else if(!shown.empty()){
+     for(int i=start;i<end;++i){const int y=141+(i-start)*50;
+       const bool focus=i==selected;
+       rounded(35,y,802,45,11,focus?c.accent:mix(c.bg,c.panel,i%2?181:106));
+       if(focus)rounded(39,y+2,796,41,9,mix(c.sel,c.accent,61));
+       text(54,y+30,22,clean(stem(shown[i].name)),c.fg,682);
+       rounded(744,y+10,67,25,8,focus?mix(c.panel,c.accent,39):c.panel);
+       text(757,y+28,15,shown[i].nas?"NAS":"SD",c.fg);
+     }
+     // Position indicator only: keep touch gestures on the tested page path.
+     rect(842,141,10,492,c.line);
+     const auto bar=ns2ui::scrollbar(start/pageSize(),pages,492);
+     rect(842,141+bar.offset,10,bar.size,c.accent);
+     rect(858,141,384,491,c.panel);coverBox(shown[selected],930,165,240,340);
+     text(877,546,20,clean(stem(shown[selected].name)),c.fg,345);
+     text(877,587,16,shown[selected].nas?"Network library":"SD card library",c.dim,345);
+   }
+   strip(0,663,W,57,mix(c.panel,orchid,26),mix(c.panel,sea,20));strip(0,663,W,2,orchid,sea);
+   binding(35,678,34,"A","Play",135,true);
+   binding(178,678,34,"Y","Settings",167);
+   binding(352,678,34,"X","Refresh",166);
+   binding(525,678,48,"RS","Favourite",211);
+   rect(754,677,2,34,c.line);
+   binding(783,678,53,"L/R","Page / Hold",222);
+   binding(ns2ui::exitButtonX,678,34,"B","Exit",140);
+   if(job==Job::Load){
+     const auto at=transferAt.load(std::memory_order_relaxed),totalBytes=transferTotal.load(std::memory_order_relaxed);
+     rounded(230,583,820,70,12,c.panel);
+     const string progress=totalBytes?std::to_string(static_cast<unsigned>(at*100/totalBytes))+"%":string("connecting");
+     text(250,612,21,"Caching disc to SD: "+progress,c.fg,700);
+     text(250,640,17,"B cancels. The NAS copy stays untouched.",c.dim,700);
+   }
+   if(mode==Mode::Library&&now()<noteUntil){
+     rect(32,603,608,49,c.bg);rect(32,603,4,49,c.accent);
+     text(49,634,20,notice,c.fg,572);
+   }
+   if(mode==Mode::Library&&exitConfirm.pending(now())){
+     const auto box=ns2ui::exitPrompt;
+     rounded(box.x,ns2ui::exitPromptTop,box.w,ns2ui::exitPromptHeight,12,c.accent);
+     rounded(box.x+2,ns2ui::exitPromptTop+2,box.w-4,ns2ui::exitPromptHeight-4,10,c.bg);
+     text(box.x+15,ns2ui::exitPromptTop+28,21,"Press B again to exit",c.fg,box.w-30);
+     rect(ns2ui::exitButtonX+16,ns2ui::exitPromptTop+ns2ui::exitPromptHeight,3,7,c.accent);
+   }
+ }
+ void drawMenu(bool paused){
+   const auto& c=p();overlay(0,0,W,H,0x030610,165);
+   rounded(212,68,856,586,22,mix(c.bg,c.panel,150));
+   rounded(220,76,840,570,19,mix(c.line,c.accent,86));
+   rounded(222,78,836,566,17,c.bg);
+   strip(245,79,790,3,pale(c.bg)?0x65439d:0xc88bff,c.accent);
+   text(259,131,34,paused?"Game paused":"Settings",c.fg);
+   text(260,157,18,paused?clean(stem(playing.name)):"Customize NS2xPCSX and manage your library",c.dim,734);
+   const vector<string> labels=paused?vector<string>{"Resume game","Game screen size","Save state","Load state","Reset game","Return to library"}:
+       vector<string>{"Theme","Game audio","Game screen size","Touch controls","Refresh NAS library","Rescan cover art"};
+   const vector<string> values=paused?vector<string>{"",ns2ui::screenNames[screenSize],"","","",""}:
+       vector<string>{c.name,sound?"On":"Off",ns2ui::screenNames[screenSize],touchEnabled?"On":"Off","",""};
+   text(260,188,16,paused?"PLAY & SAVE":"DISPLAY & INPUT",c.accent);
+   const int split=4;
+   text(260,398,16,paused?"GAME SESSION":"LIBRARY",c.accent);
+   for(size_t i=0;i<labels.size();++i){
+     int y=199+static_cast<int>(i)*44+(static_cast<int>(i)>=split?30:0);
+     rounded(260,y,760,40,12,menu==static_cast<int>(i)?mix(c.sel,c.accent,49):c.panel);
+     if(menu==static_cast<int>(i))rounded(264,y+5,4,30,2,c.accent);
+     text(280,y+27,23,labels[i],c.fg,440);
+     if(!values[i].empty())text(762,y+27,21,values[i],c.fg,246);
+   }
+   if(now()<noteUntil)text(262,paused?558:543,18,notice,c.accent,718);
+   rect(260,569,760,1,c.line);
+   binding(260,587,33,"A","Select",166,true);
+   binding(450,587,66,"<  >","Change value",286);
+   binding(866,587,33,"B",paused?"Resume":"Back",155);
+ }
+ void drawLaunchHint(){
+   const unsigned a=ns2ui::hintOpacity(gameHintStarted,now());
+   if(!a)return;
+   rounded(380,43,520,62,16,0x0a1422,a*228/255);
+   rounded(397,47,486,3,1,0x91e2e8,a);
+   key(400,59,108,"L + R + +",true,a);
+   text(524,84,24,"Open in-game menu",0xffffff,370,a);
+ }
+ void scanDir(const string& dir,int depth) {
+   if(depth>4||local.size()>=2048)return;
+   DIR* d=opendir(dir.c_str());if(!d)return;
+   while(local.size()<2048){
+     auto* ent=readdir(d);if(!ent)break;
+     string n=ent->d_name;if(n.empty()||n[0]=='.'||n.find('/')!=string::npos)continue;
+     auto path=dir+"/"+n;struct stat st{}; if(lstat(path.c_str(),&st)!=0)continue;
+     if(S_ISDIR(st.st_mode))scanDir(path,depth+1);
+     else if(S_ISREG(st.st_mode)&&(suffix(n,".cue")||suffix(n,".chd")||suffix(n,".pbp")||suffix(n,".iso")))local.push_back({n,path,"sd:"+path,false});
+   }
+   closedir(d);
+ }
+ void rebuild(){
+   shown.clear();auto needle=lower(query);
+   auto add=[&](const Game& g){
+     if(!needle.empty()&&lower(g.name).find(needle)==string::npos)return;
+     if(category==1&&!favorites.count(g.id))return;
+     if(category==2&&std::find(recent.begin(),recent.end(),g.id)==recent.end())return;
+     if(category==3&&!g.nas)return;
+     shown.push_back(g);
+   };
+   for(const auto& g:local)add(g);for(const auto& g:nas)add(g);
+   if(category==2)std::stable_sort(shown.begin(),shown.end(),[&](const Game& a,const Game& b){return std::find(recent.begin(),recent.end(),a.id)<std::find(recent.begin(),recent.end(),b.id);});
+   else std::stable_sort(shown.begin(),shown.end(),[](const Game& a,const Game& b){return lower(a.name)<lower(b.name);});
+   selected=ns2ui::move(selected,0,shown.size());
+ }
+ void scan(){local.clear();scanDir("sdmc:/roms/ps1",0);art.clear();rebuild();}
+ bool socketLocal(){
+   if(socketUp)return true;
+   auto cfgSocket=*socketGetDefaultInitConfig(); cfgSocket.bsd_service_type=BsdServiceType_Auto;
+   socketUp=R_SUCCEEDED(socketInitialize(&cfgSocket)); return socketUp;
+ }
+ static void runWorker(void* data){
+   auto& a=*static_cast<App*>(data);
+   try { a.success=a.job==Job::Scan?ns2smb::games(a.cfg,a.names):
+       ns2smb::download_game(a.cfg,a.queued.name,a.remotePath,&a.transferAt,&a.transferTotal,&a.cancelTransfer); }
+   catch(...){a.success=false;}
+   a.done.store(true,std::memory_order_release);
+ }
+ bool startJob(Job j){
+   if(job!=Job::None||!socketLocal())return false;
+   done.store(false,std::memory_order_relaxed);job=j;
+   if(R_FAILED(threadCreate(&worker,runWorker,this,nullptr,128*1024,0x32,-2))){job=Job::None;return false;}
+   if(R_FAILED(threadStart(&worker))){threadClose(&worker);job=Job::None;return false;}
+   return true;
+ }
+ void refreshNas(){
+   if(job!=Job::None){say("A NAS request is already running");return;}
+   vector<uint8_t> b;ns2smb::Config next;
+   if(!fileRead(home+"/smb.conf",b,4096)||!ns2smb::parse(string(b.begin(),b.end()),next)){say("Check smb.conf on your SD card");return;}
+   cfg=std::move(next);nas.clear();rebuild();
+   say(startJob(Job::Scan)?"Connecting to your NAS...":"Could not start NAS networking");
+ }
+ void poll(){
+   if(job==Job::None||!done.load(std::memory_order_acquire))return;
+   threadWaitForExit(&worker);threadClose(&worker);
+   auto op=job;job=Job::None;
+   if(op==Job::Scan){
+     if(success)for(const auto& n:names)nas.push_back({n,n,"nas:"+cfg.host+"/"+cfg.share+"/"+cfg.folder+"/"+n,true});
+     rebuild();say(success?"NAS library refreshed":"NAS connection failed");
+   } else if(success && !cancelTransfer.load() && mode==Mode::Library){openGame(queued,remotePath);}
+   else {remove(remotePath.c_str());remotePath.clear();mark("SMB transfer not completed");say(cancelTransfer.load()?"Copy cancelled":"Could not cache the NAS disc");}
+ }
+ static bool accessible(const string& path) {
+   struct stat st{}; return stat(path.c_str(),&st)==0&&S_ISREG(st.st_mode)&&st.st_size>0;
+ }
+ static bool validCue(const string& path) {
+   vector<uint8_t> bytes;if(!fileRead(path,bytes,65536))return false;
+   const string dir=path.substr(0,path.rfind('/'));std::istringstream input(string(bytes.begin(),bytes.end()));
+   bool good=false;string line;
+   while(std::getline(input,line)){
+     size_t at=line.find_first_not_of(" 	");
+     if(at==string::npos||line.size()<at+5||lower(line.substr(at,4))!="file"||(line[at+4]!=' '&&line[at+4]!=char(9)))continue;
+     at=line.find_first_not_of(" 	",at+4);if(at==string::npos)return false;
+     const bool quoted=line[at]=='"';if(quoted)++at;
+     const auto end=quoted?line.find(char(34),at):line.find_first_of(" \t\r",at);
+     if(end==string::npos)return false;
+     const auto n=line.substr(at,end-at);
+     if(n.empty()||n[0]=='.'||n.find('/')!=string::npos||n.find(char(92))!=string::npos||
+        n.find(':')!=string::npos||std::any_of(n.begin(),n.end(),[](unsigned char c){return c<32||c==127;})||
+        !accessible(dir+"/"+n))return false;
+     good=true;
+   }
+   return good;
+ }
+ void choose(bool fromTouch=false){
+   if(shown.empty()||job!=Job::None)return;
+   Game g=shown[selected]; mark(g.nas?"launch: SMB":"launch: SD",true);
+   mark(fromTouch?"input: touch release":"input: controller");
+   touchGate.suspend();pendingTouch.clear();
+   if(g.nas){
+     queued=g;transferAt=0;transferTotal=0;cancelTransfer=false;
+     remotePath=cacheDir+"/disc-"+std::to_string(now())+(suffix(g.name,".chd")?".chd":".pbp");
+     if(!startJob(Job::Load)){remotePath.clear();say("Could not start NAS networking");}
+     return;
+   }
+   openGame(g,g.path);
+ }
+ bool hasBios()const{
+   for(const auto* n:{"scph5500.bin","scph5501.bin","scph5502.bin","scph1001.bin","scph7502.bin","PSXONPSP660.bin"}){
+     struct stat st{};
+     if(stat((biosdir+"/"+n).c_str(),&st)==0&&S_ISREG(st.st_mode)&&st.st_size==524288)return true;
+   }
+   return false;
+ }
+ void openGame(const Game& g,const string& path){
+   if(!accessible(path)||(suffix(path,".cue")&&!validCue(path))){say("Disc or referenced BIN not found. Check the CUE.");cleanCache();return;}
+   if(!hasBios()){say("Add your PS1 BIOS to the app's bios folder");mark("BIOS file missing");cleanCache();return;}
+   string err;
+   try{
+     if(!psx::open(path,biosdir,saves,err)){mark("core load rejected disc");say(err);cleanCache();return;}
+     core=true;playing=g;mark("core loaded");
+     const auto hash=crc32(0,reinterpret_cast<const uint8_t*>(g.id.data()),g.id.size());
+     char id[16];snprintf(id,sizeof id,"%08lx",static_cast<unsigned long>(hash));
+     saveBase=saves+"/"+string(id)+(g.nas?".nas":".sd");
+     auto* card=psx::memoryCard();const size_t n=psx::memoryCardSize(); vector<uint8_t> data;
+     if(card&&n&&n<=1024*1024&&fileRead(saveBase+".mcr",data,1024*1024)&&data.size()==n)memcpy(card,data.data(),n);
+     cardCrc=card&&n?crc32(0,card,n):0;
+     frames=0;gameHintStarted=0;attemptedAudio=false;deadline=now();mode=Mode::Playing;mark("disc loaded");
+     recent.erase(std::remove(recent.begin(),recent.end(),g.id),recent.end());recent.insert(recent.begin(),g.id);
+     if(recent.size()>64)recent.resize(64);
+   }catch(...){mark("core initialization threw");psx::close();core=false;mode=Mode::Library;say("The game could not start");cleanCache();}
+ }
+ void cleanCache(){if(!remotePath.empty()){remove(remotePath.c_str());remotePath.clear();}}
+ void audioStart() {
+   attemptedAudio=true;if(!sound)return;mark("initializing audio");
+   if(R_FAILED(audoutInitialize())){mark("audio unavailable");return;}
+   if(R_FAILED(audoutStartAudioOut())){audoutExit();mark("audio start failed");return;}
+   audioOn=true;resampleCarry=0;std::fill(std::begin(busy),std::end(busy),false);mark("audio started");
+ }
+ void audioStop(){
+   if(!audioOn)return;
+   audoutStopAudioOut();bool flushed=false;audoutFlushAudioOutBuffers(&flushed);audoutExit();audioOn=false;
+ }
+ void audioPush(){
+   const auto& input=psx::audio();const int n=static_cast<int>(input.size()/2); if(!audioOn||!n)return;
+   AudioOutBuffer* list=nullptr;u32 count=0;
+   if(R_SUCCEEDED(audoutGetReleasedAudioOutBuffer(&list,&count))){
+     for(u32 j=0;list&&j<count&&j<4;++j){auto* next=list->next;for(int i=0;i<4;i++)if(list==&audioBuffer[i])busy[i]=false;list=next;}
+   }
+   const double outputRate=audoutGetSampleRate();if(outputRate<8000)return;
+   const double step=psx::rate()/outputRate;
+   int slot=-1;for(int j=0;j<4;++j){const int i=(audioCursor+j)%4;if(!busy[i]){slot=i;break;}}
+   if(slot<0){resampleCarry=0;return;}
+   auto& out=audioMemory[slot];int produced=0;double pos=resampleCarry;
+   while(pos<n&&produced<1024){
+     const int i=static_cast<int>(pos),j=std::min(i+1,n-1);const double mix=pos-i;
+     for(int ch=0;ch<2;++ch)out[2*produced+ch]=static_cast<int16_t>(input[2*i+ch]+(input[2*j+ch]-input[2*i+ch])*mix);
+     ++produced;pos+=step;
+   }
+   resampleCarry=pos>=n?pos-n:0;
+   if(!produced)return;
+   auto& b=audioBuffer[slot];b={};b.buffer=out.data();b.buffer_size=4096;b.data_size=produced*4;
+   if(R_SUCCEEDED(audoutAppendAudioOutBuffer(&b)))busy[slot]=true;
+   audioCursor=(slot+1)%4;
+ }
+ void battery(){
+   auto* card=psx::memoryCard();const size_t n=psx::memoryCardSize();
+   if(!core||!card||!n||n>1024*1024)return;
+   const auto hash=crc32(0,card,n);
+   if(hash!=cardCrc){
+     if(writeSafe(saveBase+".mcr",card,n))cardCrc=hash;
+     else mark("memory card write failed");
+   }
+ }
+ void stopGame(){
+   if(core){battery();audioStop();psx::close();core=false;mark("returned from game");}
+   cleanCache();mode=Mode::Library;rebuild();
+ }
+ bool state(bool save){
+   if(!core)return false;
+   vector<uint8_t> data;
+   if(save)return psx::saveState(data)&&writeSafe(saveBase+".state",data.data(),data.size());
+   return fileRead(saveBase+".state",data,stateLimit)&&psx::loadState(data);
+ }
+ static psx::Pad controller(u64 h){
+   psx::Pad out;
+   const auto button=[&](u64 key,unsigned id){if(h&key)out.digital|=1u<<id;};
+   button(HidNpadButton_B,RETRO_DEVICE_ID_JOYPAD_B);button(HidNpadButton_A,RETRO_DEVICE_ID_JOYPAD_A);
+   button(HidNpadButton_X,RETRO_DEVICE_ID_JOYPAD_X);button(HidNpadButton_Y,RETRO_DEVICE_ID_JOYPAD_Y);
+   button(HidNpadButton_Minus,RETRO_DEVICE_ID_JOYPAD_SELECT);button(HidNpadButton_Plus,RETRO_DEVICE_ID_JOYPAD_START);
+   button(HidNpadButton_Up|HidNpadButton_StickLUp,RETRO_DEVICE_ID_JOYPAD_UP);
+   button(HidNpadButton_Down|HidNpadButton_StickLDown,RETRO_DEVICE_ID_JOYPAD_DOWN);
+   button(HidNpadButton_Left|HidNpadButton_StickLLeft,RETRO_DEVICE_ID_JOYPAD_LEFT);
+   button(HidNpadButton_Right|HidNpadButton_StickLRight,RETRO_DEVICE_ID_JOYPAD_RIGHT);
+   button(HidNpadButton_L,RETRO_DEVICE_ID_JOYPAD_L);button(HidNpadButton_R,RETRO_DEVICE_ID_JOYPAD_R);
+   button(HidNpadButton_ZL,RETRO_DEVICE_ID_JOYPAD_L2);button(HidNpadButton_ZR,RETRO_DEVICE_ID_JOYPAD_R2);
+   return out;
+ }
+ void frame(u64 held){
+   const u64 period=static_cast<u64>(1000000000.0/psx::fps());
+   u64 t=now(); if(t<deadline)return;
+   if(t-deadline>period*3)deadline=t;
+   deadline+=period;
+   if(frames==0)mark("entering first emulation frame");
+   try{psx::tick(controller(held));}catch(...){mark("core frame failed");stopGame();say("The game stopped. See launch.log.");return;}
+   ++frames;if(frames==1){gameHintStarted=now();mark("first emulation frame returned");}
+   if(!attemptedAudio&&frames==8)audioStart();
+   audioPush(); if(frames==60)mark("60 emulation frames returned");
+   if(frames%300==0)battery();
+ }
+ void input(u64 press,u64 held){
+   constexpr u64 shoulder=HidNpadButton_L|HidNpadButton_R;
+   if(mode!=Mode::Library){pageRepeat.suspend((held&shoulder)!=0);exitConfirm.reset();}
+   if(mode==Mode::Playing){
+     constexpr u64 combo=HidNpadButton_L|HidNpadButton_R|HidNpadButton_Plus;
+     if((held&combo)==combo&&(press&combo)){mode=Mode::Pause;gameHintStarted=0;menu=0;audioStop();return;}
+     frame(held);return;
+   }
+   if(mode==Mode::Settings||mode==Mode::Pause){
+     bool pause=mode==Mode::Pause;
+     const int count=6;
+     if(press&HidNpadButton_Up)menu=(menu+count-1)%count;
+     if(press&HidNpadButton_Down)menu=(menu+1)%count;
+     if(press&HidNpadButton_B || ((press&HidNpadButton_A)&&pause&&menu==0)){
+       mode=pause?Mode::Playing:Mode::Library;if(pause)audioStart();return;
+     }
+     if(!pause&&menu==0&&(press&(HidNpadButton_Left|HidNpadButton_Right))){
+       const int n=std::size(themes);theme=(theme+((press&HidNpadButton_Left)?n-1:1))%n;return;
+     }
+     if(menu==(pause?1:2)&&(press&(HidNpadButton_A|HidNpadButton_Left|HidNpadButton_Right))){
+       screenSize=(screenSize+((press&HidNpadButton_Left)?2:1))%3;return;
+     }
+     if(press&HidNpadButton_A){
+       if(pause){
+         if(menu==2||menu==3){
+           try{say(state(menu==2)?(menu==2?"State saved":"State loaded"):"Save state unavailable");}
+           catch(...){say("Save state could not be processed");}
+         }
+         if(menu==4){psx::reset();say("Game reset");}
+         if(menu==5)stopGame();
+       }else{
+         if(menu==0)theme=(theme+1)%std::size(themes);
+         if(menu==1)sound=!sound;
+         if(menu==3){touchEnabled=!touchEnabled;touchGate.suspend();pendingTouch.clear();}
+         if(menu==4)refreshNas();
+         if(menu==5){art.clear();say("Cover cache refreshed");}
+       }
+     }
+     return;
+   }
+   if(job==Job::Load){if(press&HidNpadButton_B)cancelTransfer=true;return;}
+   if(press==HidNpadButton_B){if(exitConfirm.press(now()))quit=true;return;}
+   if(press)exitConfirm.reset();
+   if(press&HidNpadButton_Y){mode=Mode::Settings;menu=0;return;}
+   if(press&HidNpadButton_X){scan();say("SD library refreshed");}
+   if(press&HidNpadButton_Plus)grid=!grid;
+   if(press&HidNpadButton_ZL){category=(category+3)%4;selected=0;rebuild();}
+   if(press&HidNpadButton_ZR){category=(category+1)%4;selected=0;rebuild();}
+   if(press&HidNpadButton_Minus){openSearch();return;}
+   int delta=pageRepeat.step(held&HidNpadButton_L,held&HidNpadButton_R,now())*pageSize();
+   if(delta)exitConfirm.reset();
+   if(press&(HidNpadButton_Left|HidNpadButton_StickLLeft))delta=-1;
+   if(press&(HidNpadButton_Right|HidNpadButton_StickLRight))delta=1;
+   if(press&(HidNpadButton_Up|HidNpadButton_StickLUp))delta=grid?-4:-1;
+   if(press&(HidNpadButton_Down|HidNpadButton_StickLDown))delta=grid?4:1;
+   selected=ns2ui::move(selected,delta,shown.size());
+   if((press&HidNpadButton_StickR)&&!shown.empty()){
+     const auto key=shown[selected].id;if(!favorites.erase(key))favorites.insert(key);rebuild();say("Favourites updated");
+   }
+   if(press&HidNpadButton_A)choose();
+ }
+ void openSearch(){
+   exitConfirm.reset();
+   touchGate.suspend();pendingSearch=false;pendingTouch.clear();
+   SwkbdConfig keyboard;
+   if(R_FAILED(swkbdCreate(&keyboard,0))){say("Could not open the system keyboard");return;}
+   swkbdConfigMakePresetDefault(&keyboard);
+   swkbdConfigSetHeaderText(&keyboard,"Search PlayStation games");
+   swkbdConfigSetInitialText(&keyboard,query.c_str());
+   swkbdConfigSetStringLenMax(&keyboard,40);
+   char value[192]{};
+   const Result result=swkbdShow(&keyboard,value,sizeof value);
+   swkbdClose(&keyboard);
+   // Consume applet-close buttons before returning to library input.
+   padUpdate(&pad);
+   if(R_SUCCEEDED(result)){query=value;selected=0;rebuild();}
+ }
+ void readTouch(u64 pressed) {
+   if(!touchEnabled || mode!=Mode::Library || job!=Job::None || pressed){
+     touchGate.suspend();pendingSearch=false;pendingTouch.clear();return;
+   }
+   HidTouchScreenState state{};
+   if(hidGetTouchScreenStates(&state,1)==0)return;
+   if(state.count)exitConfirm.reset();
+   int x=0,y=0,row=-1;
+   if(state.count==1){
+     x=std::clamp(static_cast<int>(state.touches[0].x),0,W-1);
+     y=std::clamp(static_cast<int>(state.touches[0].y),0,H-1);
+     row=ns2ui::hitSearch(x,y)?ns2ui::searchTouchId:ns2ui::rowAt(selected,grid,shown.size(),x,y);
+   }
+   // The previous frame only queued the game. Do not start the emulator inside
+   // touch hit-testing or with an active/multi-touch sample.
+   if(pendingSearch){
+     pendingSearch=false;
+     if(!state.count){openSearch();return;}
+   }
+   if(!pendingTouch.empty()){
+     auto next=std::move(pendingTouch);pendingTouch.clear();
+     if(!state.count&&!shown.empty()&&shown[selected].id==next){choose(true);return;}
+   }
+   auto event=touchGate.sample(state.count,x,y,row,now());
+   if(event.action==ns2ui::TouchAction::PageNext||event.action==ns2ui::TouchAction::PagePrevious){
+     const int step=event.action==ns2ui::TouchAction::PageNext?pageSize():-pageSize();
+     selected=ns2ui::move(selected,step,shown.size());
+     const string msg=string("touch swipe; ")+(grid?"grid":"list")+"; games="+std::to_string(shown.size())+"; selection="+std::to_string(selected)+"\n";
+     writeSafe(home+"/navigation.log",msg.data(),msg.size());return;
+   }
+   if(event.row==ns2ui::searchTouchId){
+     if(event.action==ns2ui::TouchAction::Select||event.action==ns2ui::TouchAction::Launch){
+       pendingSearch=true;touchGate.suspend();
+     }
+     return;
+   }
+   if(event.row>=0&&event.row<static_cast<int>(shown.size())){
+     selected=event.row;
+     if(event.action==ns2ui::TouchAction::Launch)pendingTouch=shown[selected].id;
+   }
+ }
+ void restore(){
+   std::ifstream f(home+"/enhanced-ui.txt");string line;
+   if(std::getline(f,line)&&(line.size()>=3&&line.size()<=5)){
+     grid=line[0]=='1';sound=line[1]=='1';touchEnabled=line.size()==3||line[3]=='1';theme=std::clamp(line[2]-'0',0,static_cast<int>(std::size(themes))-1);
+     if(line.size()==5)screenSize=std::clamp(line[4]-'0',0,2);
+   }
+   int total=0;while(total++<256&&std::getline(f,line)){
+     if(line.size()>2048)continue;
+     if(line.rfind("F ",0)==0)favorites.insert(line.substr(2));
+     if(line.rfind("R ",0)==0&&recent.size()<64)recent.push_back(line.substr(2));
+   }
+ }
+ void saveUi(){
+   string out=string(grid?"1":"0")+(sound?"1":"0")+std::to_string(theme)+(touchEnabled?"1":"0")+std::to_string(screenSize)+"\n";
+   auto put=[&](const string& id,const char* prefix){if(id.find('\n')==string::npos&&out.size()<65536)out+=prefix+id+"\n";};
+   for(const auto& f:favorites)put(f,"F ");for(const auto& r:recent)put(r,"R ");
+   writeSafe(home+"/enhanced-ui.txt",out.data(),out.size());
+ }
+ int run(){
+   fsUp=R_SUCCEEDED(romfsInit());if(!fsUp)return 1;
+   mkdir("sdmc:/switch",0777);mkdir(home.c_str(),0777);mkdir(saves.c_str(),0777);mkdir(coverdir.c_str(),0777);mkdir(biosdir.c_str(),0777);mkdir(cacheDir.c_str(),0777);
+   mkdir("sdmc:/roms",0777);mkdir("sdmc:/roms/ps1",0777);
+   if(FT_Init_FreeType(&ft)||FT_New_Face(ft,"romfs:/Roboto-Regular.ttf",0,&face)){
+     mark("font unavailable");return 2;
+   }
+   if(FT_New_Face(ft,"romfs:/Roboto-Bold.ttf",0,&wordmarkFace))wordmarkFace=nullptr;
+   if(R_FAILED(framebufferCreate(&fb,nwindowGetDefault(),W,H,PIXEL_FORMAT_RGBA_8888,2))){mark("framebuffer create failed");return 3;}
+   fbUp=true;
+   if(R_FAILED(framebufferMakeLinear(&fb))){mark("linear framebuffer failed");return 4;}
+   padConfigureInput(1,HidNpadStyleSet_NpadStandard);padInitializeDefault(&pad);hidInitializeTouchScreen();
+   restore();scan();padUpdate(&pad);
+   while(appletMainLoop()&&!quit){
+     poll();padUpdate(&pad);
+     const u64 pressed=padGetButtonsDown(&pad),held=padGetButtons(&pad);
+     if(!core)sampleBadge(held);
+     input(pressed,held);readTouch(pressed);
+     u32 pitch=0;buf=static_cast<uint32_t*>(framebufferBegin(&fb,&pitch));if(!buf)break;stride=pitch/4;
+     if(core){
+       rect(0,0,W,H,0x070b11);
+       const auto& image=psx::picture();
+       if(image.w&&image.h){const auto r=ns2ui::gameRect(screenSize,image.w,image.h);scale(image.pixels.data(),image.w,image.h,r.x,r.y,r.w,r.h);}
+       if(mode==Mode::Pause)drawMenu(true);else if(mode==Mode::Playing&&frames>0)drawLaunchHint();
+     } else {drawLibrary();if(mode==Mode::Settings)drawMenu(false);}
+     framebufferEnd(&fb);
+   }
+   saveUi();return 0;
+ }
+ ~App(){
+   if(job!=Job::None){cancelTransfer=true;threadWaitForExit(&worker);threadClose(&worker);}
+   if(core){battery();audioStop();psx::close();mark("clean exit from game");}
+   cleanCache();
+   if(socketUp)socketExit();
+   if(fbUp)framebufferClose(&fb);
+   if(wordmarkFace)FT_Done_Face(wordmarkFace);
+   if(face)FT_Done_Face(face);
+   if(ft)FT_Done_FreeType(ft);
+   if(fsUp)romfsExit();
+ }
+};
+}
+int main(){static App app;try{return app.run();}catch(...){mark("unhandled frontend exception");return 5;}}

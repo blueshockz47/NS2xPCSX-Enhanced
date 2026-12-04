@@ -1,0 +1,4 @@
+.work/
+dist/
+smb.conf
+__pycache__/
