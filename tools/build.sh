@@ -10,6 +10,7 @@ JOBS="${JOBS:-6}"
 mkdir -p "$W/romfs" "$W/include" "$ROOT/dist"
 test -f "$DEVKITPRO/libounce/cmake/Switch2.cmake" || { echo 'Install devkitA64 and libounce SDK first.' >&2; exit 1; }
 bash "$ROOT/tools/core.sh" switch2
+bash "$ROOT/tools/cheat_data.sh" "$W/romfs"
 PIN=306b5ddd8d6048d9d77e1ae194b12abe617f156e
 SMB="$W/libsmb2"
 if [ ! -e "$SMB/.git" ]; then git init -q "$SMB"; fi
@@ -50,6 +51,6 @@ aarch64-none-elf-g++ -std=gnu++17 -mcpu=cortex-a78c+crypto -mtp=soft -fPIE -O2 \
  -L"$P2/lib" -L"$PL/lib" -L"$NX/lib" -L"$W/smb-install/lib" \
  -Wl,--start-group "$W/core/pcsx_rearmed_libretro_libounce.a" -lsmb2 -lfreetype -lharfbuzz -lpng16 -lbz2 -lz -lnx -lm -Wl,--end-group \
  -o "$W/NS2xPCSX.elf"
-nacptool --create 'NS2xPCSX' 'SwitchNest' '0.1.0' "$W/NS2xPCSX.nacp"
+nacptool --create 'NS2xPCSX' 'SwitchNest' '0.1.1' "$W/NS2xPCSX.nacp"
 elf2nro "$W/NS2xPCSX.elf" "$ROOT/dist/NS2xPCSX.nro" --nacp="$W/NS2xPCSX.nacp" --icon="$W/icon.jpg" --romfsdir="$W/romfs"
 (cd "$ROOT/dist"; sha256sum NS2xPCSX.nro > SHA256SUMS)

@@ -2,6 +2,8 @@
 #include <switch.h>
 #include "psx_smb.h"
 #include "psx_core.h"
+#include "psx_cheats.h"
+#include "psx_video.h"
 #include "touch_gate.h"
 #include "page.h"
 #include "menu_hint.h"
@@ -83,11 +85,16 @@ struct App {
  Framebuffer fb{}; bool fbUp=false, fsUp=false, socketUp=false;
  FT_Library ft=nullptr; FT_Face face=nullptr,wordmarkFace=nullptr; PadState pad{}; uint32_t* buf=nullptr; unsigned stride=0;
  vector<Game> local,nas, shown; vector<Cover> art; std::set<string> favorites; vector<string> recent;
- string query,notice; u64 noteUntil=0, deadline=0, gameHintStarted=0; int selected=0,category=0,theme=4,menu=0; bool grid=true,quit=false,sound=true;
- enum class Mode { Library, Settings, Playing, Pause }; Mode mode=Mode::Library;
+ string query,notice; u64 noteUntil=0, deadline=0, gameHintStarted=0; int selected=0,category=0,theme=1,menu=0; bool grid=true,quit=false,sound=true;
+ enum class Mode { Library, Settings, Playing, Pause, Cheats }; Mode mode=Mode::Library;
  enum class Job { None, Scan, Load }; Job job=Job::None;
  Thread worker{}; std::atomic<bool> done{false}; bool success=false; ns2smb::Config cfg; Game queued{}, playing{};
  vector<string> names; string saveBase,remotePath; bool core=false; uint32_t cardCrc=0;
+ vector<psxcheat::Entry> cheats;
+ string cheatSerial;
+ bool cheatsLoaded=false,cheatsUsed=false;
+ int cheatCursor=0;
+ static constexpr int cheatPage=7;
  std::atomic<uint64_t> transferAt{0},transferTotal{0}; std::atomic<bool> cancelTransfer{false};
  int frames=0; bool audioOn=false, attemptedAudio=false; int audioCursor=0;
  alignas(4096) std::array<std::array<int16_t,2048>,4> audioMemory{};
@@ -95,6 +102,8 @@ struct App {
  ns2ui::TouchGate touchGate; bool touchEnabled=true, pendingSearch=false; string pendingTouch;
  ns2ui::DpadMotion badgeMotion; ns2ui::PageRepeat pageRepeat; ns2ui::ExitConfirm exitConfirm; float badgeX=0,badgeY=0; u64 badgeTick=0;
  int screenSize=1; double resampleCarry=0;
+ ns2ui::ScalePlan gameScale;
+ u64 fpsStart=0;unsigned fpsFrames=0;bool fpsLogged=false;
  static u64 now(){return armTicksToNs(armGetSystemTick());}
  const Palette& p() const{return themes[theme];}
  static uint32_t pixel(uint32_t c){return 0xff000000u|((c&255)<<16)|(c&0xff00)|((c>>16)&255);}
@@ -329,25 +338,95 @@ struct App {
    strip(245,79,790,3,pale(c.bg)?0x65439d:0xc88bff,c.accent);
    text(259,131,34,paused?"Game paused":"Settings",c.fg);
    text(260,157,18,paused?clean(stem(playing.name)):"Customize NS2xPCSX and manage your library",c.dim,734);
-   const vector<string> labels=paused?vector<string>{"Resume game","Game screen size","Save state","Load state","Reset game","Return to library"}:
+   const vector<string> labels=paused?vector<string>{"Resume game","Game screen size","Save state","Load state","Cheats","Reset game","Return to library"}:
        vector<string>{"Theme","Game audio","Game screen size","Touch controls","Refresh NAS library","Rescan cover art"};
-   const vector<string> values=paused?vector<string>{"",ns2ui::screenNames[screenSize],"","","",""}:
+   const vector<string> values=paused?vector<string>{"",ns2ui::screenNames[screenSize],"","","","",""}:
        vector<string>{c.name,sound?"On":"Off",ns2ui::screenNames[screenSize],touchEnabled?"On":"Off","",""};
    text(260,188,16,paused?"PLAY & SAVE":"DISPLAY & INPUT",c.accent);
    const int split=4;
-   text(260,398,16,paused?"GAME SESSION":"LIBRARY",c.accent);
+   text(260,paused?379:398,16,paused?"GAME SESSION":"LIBRARY",c.accent);
    for(size_t i=0;i<labels.size();++i){
-     int y=199+static_cast<int>(i)*44+(static_cast<int>(i)>=split?30:0);
-     rounded(260,y,760,40,12,menu==static_cast<int>(i)?mix(c.sel,c.accent,49):c.panel);
+     int y=199+static_cast<int>(i)*(paused?39:44)+(static_cast<int>(i)>=split?30:0);
+     rounded(260,y,760,paused?36:40,12,menu==static_cast<int>(i)?mix(c.sel,c.accent,49):c.panel);
      if(menu==static_cast<int>(i))rounded(264,y+5,4,30,2,c.accent);
      text(280,y+27,23,labels[i],c.fg,440);
      if(!values[i].empty())text(762,y+27,21,values[i],c.fg,246);
    }
-   if(now()<noteUntil)text(262,paused?558:543,18,notice,c.accent,718);
+   if(now()<noteUntil)text(262,paused?557:543,18,notice,c.accent,718);
    rect(260,569,760,1,c.line);
    binding(260,587,33,"A","Select",166,true);
    binding(450,587,66,"<  >","Change value",286);
    binding(866,587,33,"B",paused?"Resume":"Back",155);
+ }
+ void drawCheats(){
+   const auto& c=p();overlay(0,0,W,H,0x030610,165);
+   rounded(212,63,856,594,22,mix(c.line,c.accent,75));
+   rounded(215,66,850,588,19,c.bg);
+   strip(245,68,790,3,pale(c.bg)?0x65439d:0xc88bff,c.accent);
+   text(260,124,34,"In-game cheats",c.fg);
+   const string title=clean(stem(playing.name))+(cheatSerial.empty()?"":"  |  "+cheatSerial);
+   text(260,155,18,title,c.dim,760);
+   if(cheats.empty()){
+     text(280,235,26,"No built-in cheats for this disc",c.fg,715);
+     text(280,270,18,"Codes are matched to the disc ID, not the filename.",c.dim,715);
+   }else{
+     const int base=cheatCursor/cheatPage*cheatPage;
+     for(int i=base;i<std::min(base+cheatPage,static_cast<int>(cheats.size()));++i){
+       const int y=180+(i-base)*48;
+       const auto& entry=cheats[i];
+       rounded(260,y,760,42,11,i==cheatCursor?mix(c.sel,c.accent,49):c.panel);
+       if(i==cheatCursor)rounded(265,y+6,4,30,2,c.accent);
+       text(282,y+28,21,entry.label,c.fg,590);
+       rounded(925,y+7,80,28,8,entry.active?mix(c.accent,c.panel,125):c.bg);
+       text(946,y+27,17,entry.active?"ON":"OFF",entry.active?c.fg:c.dim,54);
+     }
+     text(262,534,16,std::to_string(cheatCursor+1)+" / "+std::to_string(cheats.size()),c.dim,190);
+   }
+   if(!cheats.empty()){
+     text(262,566,17,cheatsUsed?"Saving is paused until you relaunch the game.":
+          "Enabling a code pauses card and save-state writes for this play session.",c.accent,760);
+   }
+   if(now()<noteUntil)text(262,590,16,notice,c.dim,760);
+   rect(260,604,760,1,c.line);
+   if(!cheats.empty()){
+     binding(260,615,33,"A","Toggle",165,true);
+     binding(456,615,55,"L/R","Page",165);
+   }
+   binding(866,615,33,"B","Back",155);
+ }
+ void openCheats(){
+   if(!cheatsLoaded){
+     cheatSerial=psx::discSerial();
+     cheats=psxcheat::load("romfs:/psx-cheats.tsv",cheatSerial);
+     cheatsLoaded=true;cheatCursor=0;
+   }
+   noteUntil=0;mode=Mode::Cheats;
+ }
+ void toggleCheat(){
+   auto& entry=cheats[cheatCursor];
+   if(!entry.active){
+     unsigned active=0;
+     for(const auto& other:cheats){
+       if(!other.active)continue;
+       ++active;
+       if(psxcheat::overlaps(entry,other)){say("Turn off the overlapping cheat first.");return;}
+     }
+     if(active>=psxcheat::maxActive){say("Up to 8 codes at once.");return;}
+     if(!cheatsUsed){
+       battery(); // Preserve normal progress made before enabling cheats.
+       auto* card=psx::memoryCard();const auto size=psx::memoryCardSize();
+       if(card&&size&&size<=1024*1024&&crc32(0,card,size)!=cardCrc){
+         say("Could not save your card. No cheat was enabled.");return;
+       }
+       cheatsUsed=true;
+     }
+   }
+   std::vector<std::string> active;
+   for(const auto& cheat:cheats)
+     if(&cheat==&entry?!entry.active:cheat.active)active.push_back(cheat.code);
+   psx::applyCheats(active);
+   entry.active=!entry.active;
+   say(entry.active?"Code enabled":"Code off. Previous effects may last until restart.");
  }
  void drawLaunchHint(){
    const unsigned a=ns2ui::hintOpacity(gameHintStarted,now());
@@ -468,14 +547,14 @@ struct App {
    string err;
    try{
      if(!psx::open(path,biosdir,saves,err)){mark("core load rejected disc");say(err);cleanCache();return;}
-     core=true;playing=g;mark("core loaded");
+     core=true;playing=g;cheats.clear();cheatSerial.clear();cheatsLoaded=cheatsUsed=false;mark("core loaded");
      const auto hash=crc32(0,reinterpret_cast<const uint8_t*>(g.id.data()),g.id.size());
      char id[16];snprintf(id,sizeof id,"%08lx",static_cast<unsigned long>(hash));
      saveBase=saves+"/"+string(id)+(g.nas?".nas":".sd");
      auto* card=psx::memoryCard();const size_t n=psx::memoryCardSize(); vector<uint8_t> data;
      if(card&&n&&n<=1024*1024&&fileRead(saveBase+".mcr",data,1024*1024)&&data.size()==n)memcpy(card,data.data(),n);
      cardCrc=card&&n?crc32(0,card,n):0;
-     frames=0;gameHintStarted=0;attemptedAudio=false;deadline=now();mode=Mode::Playing;mark("disc loaded");
+     frames=0;gameHintStarted=0;attemptedAudio=false;fpsStart=0;fpsFrames=0;fpsLogged=false;deadline=now();mode=Mode::Playing;mark("disc loaded");
      recent.erase(std::remove(recent.begin(),recent.end(),g.id),recent.end());recent.insert(recent.begin(),g.id);
      if(recent.size()>64)recent.resize(64);
    }catch(...){mark("core initialization threw");psx::close();core=false;mode=Mode::Library;say("The game could not start");cleanCache();}
@@ -515,7 +594,7 @@ struct App {
  }
  void battery(){
    auto* card=psx::memoryCard();const size_t n=psx::memoryCardSize();
-   if(!core||!card||!n||n>1024*1024)return;
+   if(!core||cheatsUsed||!card||!n||n>1024*1024)return;
    const auto hash=crc32(0,card,n);
    if(hash!=cardCrc){
      if(writeSafe(saveBase+".mcr",card,n))cardCrc=hash;
@@ -527,7 +606,7 @@ struct App {
    cleanCache();mode=Mode::Library;rebuild();
  }
  bool state(bool save){
-   if(!core)return false;
+   if(!core||cheatsUsed)return false;
    vector<uint8_t> data;
    if(save)return psx::saveState(data)&&writeSafe(saveBase+".state",data.data(),data.size());
    return fileRead(saveBase+".state",data,stateLimit)&&psx::loadState(data);
@@ -548,31 +627,59 @@ struct App {
  }
  void frame(u64 held){
    const u64 period=static_cast<u64>(1000000000.0/psx::fps());
-   u64 t=now(); if(t<deadline)return;
+   const u64 t=now();
+   if(t<deadline)return;
    if(t-deadline>period*3)deadline=t;
-   deadline+=period;
-   if(frames==0)mark("entering first emulation frame");
-   try{psx::tick(controller(held));}catch(...){mark("core frame failed");stopGame();say("The game stopped. See launch.log.");return;}
-   ++frames;if(frames==1){gameHintStarted=now();mark("first emulation frame returned");}
-   if(!attemptedAudio&&frames==8)audioStart();
-   audioPush(); if(frames==60)mark("60 emulation frames returned");
-   if(frames%300==0)battery();
+   const auto buttons=controller(held);
+   // A brief display stall need not permanently lose an emulation frame.
+   // Cap catch-up work to two frames and retain the original game clock.
+   for(int step=0;step<2&&t>=deadline;++step){
+     deadline+=period;
+     if(frames==0)mark("entering first emulation frame");
+     try{psx::tick(buttons);}catch(...){mark("core frame failed");stopGame();say("The game stopped. See launch.log.");return;}
+     ++frames;if(frames==1){gameHintStarted=now();mark("first emulation frame returned");}
+     if(!attemptedAudio&&frames==8)audioStart();
+     audioPush(); if(frames==60)mark("60 emulation frames returned");
+     if(frames%300==0)battery();
+     if(!fpsLogged&&frames>=60){
+       if(!fpsStart)fpsStart=t;
+       else if(t-fpsStart>=5000000000ULL){
+         char info[112];snprintf(info,sizeof info,"emulation: %.1f FPS measured / %.1f FPS target (5 sec)",
+                                fpsFrames*1000000000.0/(t-fpsStart),psx::fps());
+         mark(info);fpsLogged=true;
+       }
+       ++fpsFrames;
+     }
+   }
  }
  void input(u64 press,u64 held){
    constexpr u64 shoulder=HidNpadButton_L|HidNpadButton_R;
    if(mode!=Mode::Library){pageRepeat.suspend((held&shoulder)!=0);exitConfirm.reset();}
    if(mode==Mode::Playing){
      constexpr u64 combo=HidNpadButton_L|HidNpadButton_R|HidNpadButton_Plus;
-     if((held&combo)==combo&&(press&combo)){mode=Mode::Pause;gameHintStarted=0;menu=0;audioStop();return;}
+     if((held&combo)==combo&&(press&combo)){mode=Mode::Pause;gameHintStarted=0;menu=0;fpsStart=0;fpsFrames=0;audioStop();return;}
      frame(held);return;
+   }
+   if(mode==Mode::Cheats){
+     if(press&HidNpadButton_B){mode=Mode::Pause;noteUntil=0;return;}
+     if(cheats.empty())return;
+     const int count=static_cast<int>(cheats.size());
+     if(press&HidNpadButton_L)cheatCursor=std::max(0,cheatCursor-cheatPage);
+     if(press&HidNpadButton_R)cheatCursor=std::min(count-1,cheatCursor+cheatPage);
+     if(press&HidNpadButton_Up)cheatCursor=(cheatCursor+count-1)%count;
+     if(press&HidNpadButton_Down)cheatCursor=(cheatCursor+1)%count;
+     if(press&HidNpadButton_A){
+       try{toggleCheat();}catch(...){say("The code could not be changed.");}
+     }
+     return;
    }
    if(mode==Mode::Settings||mode==Mode::Pause){
      bool pause=mode==Mode::Pause;
-     const int count=6;
+     const int count=pause?7:6;
      if(press&HidNpadButton_Up)menu=(menu+count-1)%count;
      if(press&HidNpadButton_Down)menu=(menu+1)%count;
      if(press&HidNpadButton_B || ((press&HidNpadButton_A)&&pause&&menu==0)){
-       mode=pause?Mode::Playing:Mode::Library;if(pause)audioStart();return;
+       mode=pause?Mode::Playing:Mode::Library;if(pause){deadline=now();audioStart();}return;
      }
      if(!pause&&menu==0&&(press&(HidNpadButton_Left|HidNpadButton_Right))){
        const int n=std::size(themes);theme=(theme+((press&HidNpadButton_Left)?n-1:1))%n;return;
@@ -583,11 +690,14 @@ struct App {
      if(press&HidNpadButton_A){
        if(pause){
          if(menu==2||menu==3){
-           try{say(state(menu==2)?(menu==2?"State saved":"State loaded"):"Save state unavailable");}
+           try{say(cheatsUsed?"Saving is paused for this cheat session":state(menu==2)?(menu==2?"State saved":"State loaded"):"Save state unavailable");}
            catch(...){say("Save state could not be processed");}
          }
-         if(menu==4){psx::reset();say("Game reset");}
-         if(menu==5)stopGame();
+         if(menu==4){
+           try{openCheats();}catch(...){say("Cheat catalog could not be opened.");}
+         }
+         if(menu==5){psx::reset();say("Game reset");}
+         if(menu==6)stopGame();
        }else{
          if(menu==0)theme=(theme+1)%std::size(themes);
          if(menu==1)sound=!sound;
@@ -679,7 +789,7 @@ struct App {
  void restore(){
    std::ifstream f(home+"/enhanced-ui.txt");string line;
    if(std::getline(f,line)&&(line.size()>=3&&line.size()<=5)){
-     grid=line[0]=='1';sound=line[1]=='1';touchEnabled=line.size()==3||line[3]=='1';theme=std::clamp(line[2]-'0',0,static_cast<int>(std::size(themes))-1);
+     grid=line[0]=='1';sound=line[1]=='1';touchEnabled=line.size()==3||line[3]=='1';if(line[2]>='0'&&line[2]<'0'+static_cast<int>(std::size(themes)))theme=line[2]-'0';
      if(line.size()==5)screenSize=std::clamp(line[4]-'0',0,2);
    }
    int total=0;while(total++<256&&std::getline(f,line)){
@@ -714,10 +824,14 @@ struct App {
      input(pressed,held);readTouch(pressed);
      u32 pitch=0;buf=static_cast<uint32_t*>(framebufferBegin(&fb,&pitch));if(!buf)break;stride=pitch/4;
      if(core){
-       rect(0,0,W,H,0x070b11);
        const auto& image=psx::picture();
-       if(image.w&&image.h){const auto r=ns2ui::gameRect(screenSize,image.w,image.h);scale(image.pixels.data(),image.w,image.h,r.x,r.y,r.w,r.h);}
-       if(mode==Mode::Pause)drawMenu(true);else if(mode==Mode::Playing&&frames>0)drawLaunchHint();
+       if(image.w&&image.h){
+         const auto r=ns2ui::gameRect(screenSize,image.w,image.h);
+         rect(0,0,W,r.y,0x070b11);rect(0,r.y+r.h,W,H-r.y-r.h,0x070b11);
+         rect(0,r.y,r.x,r.h,0x070b11);rect(r.x+r.w,r.y,W-r.x-r.w,r.h,0x070b11);
+         gameScale.draw(image.pixels.data(),image.w,image.h,buf+r.y*stride+r.x,stride,r.w,r.h);
+       }else rect(0,0,W,H,0x070b11);
+       if(mode==Mode::Pause)drawMenu(true);else if(mode==Mode::Cheats)drawCheats();else if(mode==Mode::Playing&&frames>0)drawLaunchHint();
      } else {drawLibrary();if(mode==Mode::Settings)drawMenu(false);}
      framebufferEnd(&fb);
    }

@@ -11,6 +11,8 @@ struct Pad { unsigned digital=0; int16_t lx=0,ly=0,rx=0,ry=0; };
 bool open(const std::string& path, const std::string& system, const std::string& save, std::string& error);
 void close();
 bool active();
+std::string discSerial();
+void applyCheats(const std::vector<std::string>& codes);
 void reset();
 void tick(Pad pad);
 const Picture& picture();

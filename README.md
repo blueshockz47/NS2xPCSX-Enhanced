@@ -2,7 +2,7 @@
 
 A PlayStation emulator for **Nintendo Switch 2** homebrew. NS2xPCSX brings PCSX ReARMed to a controller- and touch-friendly library with local covers, memory cards, and read-only NAS access.
 
-**Current build: v0.1.0, hardware test build.** Game performance and compatibility on the actual Switch 2 have not yet been verified. This build uses the interpreter; it does not use a JIT.
+**Current build: v0.1.1, hardware test build.** Game performance and compatibility on the actual Switch 2 have not yet been verified. This build uses the interpreter; it does not use a JIT.
 
 ## Quick start
 
@@ -27,7 +27,15 @@ No game images or BIOS files are included.
 | L + R + Plus in game | Pause menu |
 | B twice in library | Exit |
 
-In-game button positions match the original PS1 pad: **Switch B = Cross**, **A = Circle**, **Y = Square**, and **X = Triangle**. The first build uses one digital controller.
+In-game button positions match the original PS1 pad: **Switch B = Cross**, **A = Circle**, **Y = Square**, and **X = Triangle**. This build uses one digital controller.
+
+## In-game cheats and display
+
+Open **L + R + Plus → Cheats**, then press **A** to toggle a code. **L/R** page through the list. The offline catalog contains 27,252 format-checked code groups across 1,057 disc serials; not all games, regions, or disc revisions are covered. Codes are matched by the serial inside the disc, not its filename, and start off each time you launch a game.
+
+Turning off a code stops it from writing, but it does not undo changes already made in the game. To protect your regular progress, enabling the first code flushes your normal memory card, then disables memory-card and save-state writes for the rest of that play session. Return to the library and launch the game again to play and save normally. Cheat effects have not been verified across retail games.
+
+OLED Black is the default for new installs. Existing theme selections are preserved. Version 0.1.1 reduces the cost of drawing frames and can catch up after short display stalls without changing the game's target speed. For an on-console reading, play continuously for at least 8 seconds, then look for the measured and target FPS line in `/switch/NS2xPCSX/launch.log`.
 
 ## Cover art and saves
 
@@ -70,6 +78,7 @@ On hardware, check one local disc, controller/audio, a memory-card save after re
 ## Credits and licenses
 
 - [PCSX ReARMed](https://github.com/libretro/pcsx_rearmed/tree/921faa093e588c892d702b96419af2196f3d08dc) and its upstream PCSX contributors: the PlayStation core.
+- [Libretro Database / Redump](https://github.com/libretro/libretro-database/tree/ede7f0e392cc58af98e9755363bafa3e0bc6bc01): cheat and disc metadata, distributed as standalone CC BY-SA 4.0 data.
 - [libsmb2](https://github.com/sahlberg/libsmb2), stb, and Roboto: SMB, cover decoding, and fonts.
 - SwitchNest: the NS2xPCSX interface, controls, and launcher art.
 

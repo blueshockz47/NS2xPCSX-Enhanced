@@ -1,0 +1,6 @@
+NS2xPCSX PS1 cheat data (standalone ROMFS resource)
+Source: https://github.com/libretro/libretro-database/tree/ede7f0e392cc58af98e9755363bafa3e0bc6bc01
+Credit: Libretro database contributors, Redump contributors, and original cheat authors.
+License: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/
+Changes: matched exact names to unambiguous original disc serials, filtered unsupported
+codes, removed duplicates, and converted the selected entries to TSV.

@@ -19,6 +19,16 @@ int main(int argc,char** argv){
  assert(frames>0&&audio>1000);
  assert(psx::memoryCard()&&psx::memoryCardSize()==128*1024);
  std::vector<uint8_t> state;assert(psx::saveState(state));assert(psx::loadState(state));
+ const auto baselineByte=ram[0x1238];
+ const bool iso=std::string(argv[1]).find(".iso")!=std::string::npos;
+ assert(psx::discSerial()==(iso?"ZZZZ12345":""));
+ psx::applyCheats({"30200000+0042","D0001234+5678+80001236+BEEF","30001238+004A"});
+ psx::tick({});
+ assert(ram[0x1236]==0xEF&&ram[0x1237]==0xBE&&ram[0x1238]==0x4A);
+ psx::applyCheats({});
+ assert(psx::loadState(state));
+ psx::tick({});
+ assert(ram[0x1236]==0x34&&ram[0x1237]==0x12&&ram[0x1238]==baselineByte);
  psx::close();assert(!psx::active()&&psx::picture().pixels.empty());
  std::cout<<"PCSX interpreter and frontend: guest code, "<<frames<<" video frames, "<<audio
           <<" audio frames, memory card and state round-trip passed\n";

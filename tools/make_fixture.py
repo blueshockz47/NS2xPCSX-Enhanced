@@ -44,9 +44,9 @@ def iso_bytes():
     iso[17*size:17*size+7]=b"\xffCD001\x01"
     iso[18*size:18*size+10]=b"\x01\x00"+struct.pack("<IH",20,1)+b"\0\0"
     iso[19*size:19*size+10]=b"\x01\x00"+struct.pack(">IH",20,1)+b"\0\0"
-    conf=b"BOOT = cdrom:\\TEST.EXE;1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = 801FFF00\r\n"
+    conf=b"BOOT = cdrom:\\ZZZZ_123.45;1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = 801FFF00\r\n"
     entries=directory(b"\0",20,size,True)+directory(b"\x01",20,size,True)
-    entries+=directory(b"SYSTEM.CNF;1",21,len(conf))+directory(b"TEST.EXE;1",22,4096)
+    entries+=directory(b"SYSTEM.CNF;1",21,len(conf))+directory(b"ZZZZ_123.45;1",22,4096)
     iso[20*size:20*size+len(entries)]=entries
     iso[21*size:21*size+len(conf)]=conf
     iso[22*size:24*size]=exe_bytes()

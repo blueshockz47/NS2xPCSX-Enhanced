@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "psx_core.h"
+#include "psx_cheats.h"
+extern "C" char CdromId[10];
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -124,11 +126,22 @@ bool open(const std::string& path,const std::string& system,const std::string& s
  return true;
 }
 void close(){
- if(loaded){retro_unload_game();loaded=false;}
+ if(loaded){retro_cheat_reset();retro_unload_game();loaded=false;}
  if(inited){retro_deinit();inited=false;}
  frame.w=frame.h=0;frame.pixels.clear();sound.clear();input={};opts.clear();
 }
 bool active(){return loaded;}
+std::string discSerial(){return loaded&&CdromId[9]=='\0'?psxcheat::serial(std::string_view(CdromId,9)):std::string();}
+void applyCheats(const std::vector<std::string>& codes){
+ if(!loaded)return;
+ retro_cheat_reset();
+ std::vector<uint32_t> writes;
+ unsigned i=0;
+ for(const auto& code:codes){
+   if(i>=psxcheat::maxActive)break;
+   if(psxcheat::addresses(code,writes))retro_cheat_set(i++,true,code.c_str());
+ }
+}
 void reset(){if(loaded)retro_reset();}
 void tick(Pad p){input=p;sound.clear();if(loaded)retro_run();}
 const Picture& picture(){return frame;}
