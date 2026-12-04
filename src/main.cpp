@@ -7,6 +7,7 @@
 #include "psx_ui_config.h"
 #include "psx_glass.h"
 #include "psx_typography.h"
+#include "psx_audio.h"
 #include "touch_gate.h"
 #include "page.h"
 #include "menu_hint.h"
@@ -102,12 +103,16 @@ struct App {
  int cheatCursor=0;
  static constexpr int cheatPage=7;
  std::atomic<uint64_t> transferAt{0},transferTotal{0}; std::atomic<bool> cancelTransfer{false};
- int frames=0; bool audioOn=false, attemptedAudio=false; int audioCursor=0;
- alignas(4096) std::array<std::array<int16_t,2048>,4> audioMemory{};
- AudioOutBuffer audioBuffer[4]{}; bool busy[4]{};
+ int frames=0; bool audioOn=false, attemptedAudio=false, audioPlaying=false;
+ bool audioReported=false;
+ // Every slot is aligned for audout; only audioBlock real frames are submitted.
+ alignas(4096) std::array<std::array<int16_t,2048>,ns2ui::audioBuffers> audioMemory{};
+ AudioOutBuffer audioBuffer[ns2ui::audioBuffers]{}; bool busy[ns2ui::audioBuffers]{};
+ ns2ui::AudioStream audioStream;
+ unsigned audioStarves=0,audioSubmitErrors=0;
  ns2ui::TouchGate touchGate; bool touchEnabled=true, pendingSearch=false; string pendingTouch;
  ns2ui::DpadMotion badgeMotion; ns2ui::PageRepeat pageRepeat; ns2ui::ExitConfirm exitConfirm; float badgeX=0,badgeY=0; u64 badgeTick=0;
- int screenSize=1; double resampleCarry=0;
+ int screenSize=1;
  ns2ui::ScalePlan gameScale;
  ns2ui::Bilinear2xPlan bilinearScale;
  ns2ui::FpsCounter fpsDisplay;
@@ -642,34 +647,59 @@ struct App {
  void audioStart() {
    attemptedAudio=true;if(!sound)return;mark("initializing audio");
    if(R_FAILED(audoutInitialize())){mark("audio unavailable");return;}
-   if(R_FAILED(audoutStartAudioOut())){audoutExit();mark("audio start failed");return;}
-   audioOn=true;resampleCarry=0;std::fill(std::begin(busy),std::end(busy),false);mark("audio started");
+   const auto output=audoutGetSampleRate();
+   if(audoutGetChannelCount()!=2||audoutGetPcmFormat()!=PcmFormat_Int16||
+      !audioStream.start(static_cast<uint32_t>(psx::rate()),output)){
+     audoutExit();mark("unsupported audio output format");return;
+   }
+   audioOn=true;audioPlaying=false;audioReported=false;
+   audioStarves=audioSubmitErrors=0;std::fill(std::begin(busy),std::end(busy),false);
+ }
+ void audioStats(){
+   char line[132];
+   snprintf(line,sizeof line,"audio: queue-empty polls=%u, FIFO overflow frames=%llu, submit errors=%u",
+            audioStarves,static_cast<unsigned long long>(audioStream.overflow()),audioSubmitErrors);
+   mark(line);
+   audioReported=true;
  }
  void audioStop(){
    if(!audioOn)return;
-   audoutStopAudioOut();bool flushed=false;audoutFlushAudioOutBuffers(&flushed);audoutExit();audioOn=false;
+   if(audioPlaying)audoutStopAudioOut();
+   bool flushed=false;audoutFlushAudioOutBuffers(&flushed);
+   audoutExit();audioOn=false;audioPlaying=false;
+   if(!audioReported||audioStarves||audioSubmitErrors||audioStream.overflow())audioStats();
+ }
+ bool startAudioOutput(){
+   if(R_SUCCEEDED(audoutStartAudioOut())){audioPlaying=true;mark("audio started");return true;}
+   mark("audio start failed");audioStop();return false;
  }
  void audioPush(){
-   const auto& input=psx::audio();const int n=static_cast<int>(input.size()/2); if(!audioOn||!n)return;
-   AudioOutBuffer* list=nullptr;u32 count=0;
-   if(R_SUCCEEDED(audoutGetReleasedAudioOutBuffer(&list,&count))){
-     for(u32 j=0;list&&j<count&&j<4;++j){auto* next=list->next;for(int i=0;i<4;i++)if(list==&audioBuffer[i])busy[i]=false;list=next;}
+   if(!audioOn)return;
+   // The release call writes one pointer, not a dereferenceable list of
+   // untrusted buffers. Drain at most the number of submitted local slots.
+   for(size_t j=0;j<ns2ui::audioBuffers;++j){
+     AudioOutBuffer* released=nullptr;u32 count=0;
+     if(R_FAILED(audoutGetReleasedAudioOutBuffer(&released,&count))||!count||!released)break;
+     for(size_t i=0;i<ns2ui::audioBuffers;++i)if(released==&audioBuffer[i])busy[i]=false;
    }
-   const double outputRate=audoutGetSampleRate();if(outputRate<8000)return;
-   const double step=psx::rate()/outputRate;
-   int slot=-1;for(int j=0;j<4;++j){const int i=(audioCursor+j)%4;if(!busy[i]){slot=i;break;}}
-   if(slot<0){resampleCarry=0;return;}
-   auto& out=audioMemory[slot];int produced=0;double pos=resampleCarry;
-   while(pos<n&&produced<1024){
-     const int i=static_cast<int>(pos),j=std::min(i+1,n-1);const double mix=pos-i;
-     for(int ch=0;ch<2;++ch)out[2*produced+ch]=static_cast<int16_t>(input[2*i+ch]+(input[2*j+ch]-input[2*i+ch])*mix);
-     ++produced;pos+=step;
+   size_t queued=std::count(std::begin(busy),std::end(busy),true);
+   if(audioPlaying&&queued==0)++audioStarves;
+   const auto& input=psx::audio();
+   audioStream.add(input.data(),input.size()/2);
+   for(size_t i=0;i<ns2ui::audioBuffers&&audioStream.pending()>=ns2ui::audioBlock;++i){
+     if(busy[i])continue;
+     auto& out=audioMemory[i];audioStream.peek(out.data(),ns2ui::audioBlock);
+     auto& b=audioBuffer[i];b={};b.buffer=out.data();b.buffer_size=sizeof(out);b.data_size=ns2ui::audioBlock*4;
+     auto rc=audoutAppendAudioOutBuffer(&b);
+     // Some service implementations only accept buffers after Start.
+     if(R_FAILED(rc)&&!audioPlaying&&queued==0){
+       if(!startAudioOutput())return;
+       rc=audoutAppendAudioOutBuffer(&b);
+     }
+     if(R_FAILED(rc)){++audioSubmitErrors;break;}
+     audioStream.consume(ns2ui::audioBlock);busy[i]=true;++queued;
    }
-   resampleCarry=pos>=n?pos-n:0;
-   if(!produced)return;
-   auto& b=audioBuffer[slot];b={};b.buffer=out.data();b.buffer_size=4096;b.data_size=produced*4;
-   if(R_SUCCEEDED(audoutAppendAudioOutBuffer(&b)))busy[slot]=true;
-   audioCursor=(slot+1)%4;
+   if(!audioPlaying&&queued>=ns2ui::audioPrime)startAudioOutput();
  }
  void battery(){
    auto* card=psx::memoryCard();const size_t n=psx::memoryCardSize();
@@ -726,7 +756,7 @@ struct App {
        else if(t-fpsStart>=5000000000ULL){
          char info[112];snprintf(info,sizeof info,"emulation: %.1f FPS measured / %.1f FPS target (5 sec)",
                                 fpsFrames*1000000000.0/(t-fpsStart),psx::fps());
-         mark(info);fpsLogged=true;
+         mark(info);fpsLogged=true;if(audioOn)audioStats();
        }
        ++fpsFrames;
      }

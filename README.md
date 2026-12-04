@@ -95,3 +95,7 @@ c++ -std=c++17 -O2 -Isrc tests/typography_test.cpp $(pkg-config --cflags --libs 
 ```
 
 This checks text widths and grayscale hinting at the standard, 1440p, and 2160p UI scales without booting a game.
+
+## Playback defaults
+
+v0.1.6 keeps native 3D resolution, nearest scaling and sound on as the fresh-install defaults. 2x enhancement is still optional, and saved preferences are preserved. PCSX ReARMed uses region-native timing, no intentional frameskip, Simple SPU interpolation, and keeps CD audio, XA audio and the upstream reverb default. A phase-continuous stereo resampler and bounded output queue help avoid gaps between audio batches. See the [upstream core options](https://docs.libretro.com/library/pcsx_rearmed/). The host cadence test covers a simulated one-frame stall at 50 and 60 Hz. Docked and handheld performance are not hardware-verified. For a console check, run one local music-heavy game and review the FPS and audio queue diagnostics in `/switch/NS2xPCSX/launch.log`.

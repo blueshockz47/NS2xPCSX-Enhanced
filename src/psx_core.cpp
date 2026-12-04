@@ -110,7 +110,9 @@ int16_t inputState(unsigned port,unsigned device,unsigned index,unsigned id) {
 bool open(const std::string& path,const std::string& system,const std::string& save,std::string& error, bool enhanced) {
  close();
  sys=system;saveDir=save;px=RETRO_PIXEL_FORMAT_0RGB1555;frameRate=60;sampleRate=44100;
- opts={{"pcsx_rearmed_drc","disabled"},{"pcsx_rearmed_frameskip","disabled"},
+ opts={{"pcsx_rearmed_drc","disabled"},{"pcsx_rearmed_frameskip_type","disabled"},
+       {"pcsx_rearmed_spu_interpolation","simple"},
+       {"pcsx_rearmed_nocdaudio","enabled"},{"pcsx_rearmed_noxadecoding","enabled"},
        {"pcsx_rearmed_neon_enhancement_enable",enhanced?"enabled":"disabled"},
        {"pcsx_rearmed_neon_enhancement_no_main","disabled"}};
  frame.pixels.reserve(maxW*maxH);sound.reserve(maxAudio);
