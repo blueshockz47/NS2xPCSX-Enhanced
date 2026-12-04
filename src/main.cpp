@@ -6,6 +6,7 @@
 #include "psx_video.h"
 #include "psx_ui_config.h"
 #include "psx_glass.h"
+#include "psx_typography.h"
 #include "touch_gate.h"
 #include "page.h"
 #include "menu_hint.h"
@@ -137,24 +138,25 @@ struct App {
    }
  }
  int text(int x,int y,int size,const string& s,uint32_t c,int maxw=1200,unsigned opacity=255,
-          FT_Face custom=nullptr,FT_Int32 loadFlags=FT_LOAD_DEFAULT){
+          FT_Face custom=nullptr){
    FT_Face font=custom?custom:face;
-   if(!font||FT_Set_Pixel_Sizes(font,0,pixels.font(size))!=0)return x;
-   const int edge=pixels.x(x+maxw);x=pixels.x(x);y=pixels.y(y);
-   for(unsigned char k:s){
-     if(k>=128)k='?';
-     if(FT_Load_Char(font,k,FT_LOAD_RENDER|loadFlags)!=0)continue;
-     auto* g=font->glyph; if(x+static_cast<int>(g->advance.x>>6)>edge)break;
-     FT_Bitmap& b=g->bitmap;
-     const int sx=x+g->bitmap_left,sy=y-g->bitmap_top;
+   const int left=pixels.x(x),edge=pixels.x(x+maxw),baseline=pixels.y(y);
+   const auto run=ns2ui::typeset(font,pixels.font(size),s,edge-left);
+   for(size_t i=0;i<run.count;++i){
+     const auto& entry=run.entries[i];
+     if(FT_Load_Glyph(font,entry.glyph,ns2ui::fontFlags)||
+        FT_Render_Glyph(font->glyph,FT_RENDER_MODE_NORMAL))continue;
+     const auto* g=font->glyph;const auto& b=g->bitmap;
+     const int sx=left+entry.x+g->bitmap_left,sy=baseline-g->bitmap_top;
      for(unsigned yy=0;yy<b.rows;++yy)for(unsigned xx=0;xx<b.width;++xx){
-       int ax=sx+xx,ay=sy+yy; if(ax<0||ax>=pixels.w||ay<0||ay>=pixels.h)continue;
-       unsigned a=b.buffer[yy*b.pitch+xx]*opacity/255; if(!a)continue;
-       auto& dst=buf[ay*stride+ax];dst=blend(dst,c,a);
+       const int ax=sx+xx,ay=sy+yy;
+       if(ax<std::max(0,left)||ax>=std::min(pixels.w,edge)||ay<0||ay>=pixels.h)continue;
+       const auto* row=b.pitch>=0?b.buffer+yy*b.pitch:b.buffer+(b.rows-1-yy)*(-b.pitch);
+       const unsigned alpha=row[xx]*opacity/255;if(!alpha)continue;
+       auto& dst=buf[ay*stride+ax];dst=blend(dst,c,alpha);
      }
-     x+=g->advance.x>>6;
    }
-   return x*W/pixels.w;
+   return (left+run.width)*W/pixels.w;
  }
  void say(const string& msg){notice=msg;noteUntil=now()+4500000000ULL;}
  void scale(const uint32_t* data,int iw,int ih,int x,int y,int ow,int oh){
@@ -282,8 +284,12 @@ struct App {
  void key(int x,int y,int w,const string& glyph,bool primary=false,unsigned a=255){
    const auto k=primary?0x75ffe0u:(pale(p().panel)?0x303d69u:0xb6c7f5u);
    rounded(x,y,w,31,8,k,a);
-   const int inset=glyph.size()==1?(w-11)/2:8;
-   text(x+inset,y+22,18,glyph,pale(k)?0x071429:0xffffff,w-inset-3,a);
+   FT_Face strong=wordmarkFace?wordmarkFace:face;
+   const int budget=w-6;
+   const auto label=ns2ui::typeset(strong,pixels.font(17),glyph,pixels.x(budget));
+   const int labelWidth=(label.width*W+pixels.w-1)/pixels.w;
+   const int inset=std::max(3,(w-labelWidth)/2);
+   text(x+inset,y+22,17,glyph,pale(k)?0x071429:0xffffff,w-inset-3,a,strong);
  }
  void binding(int x,int y,int keyW,const string& button,const string& caption,int maxw,bool primary=false){
    glass(x-6,y-5,maxw,41,15,primary);
@@ -298,19 +304,11 @@ struct App {
    glass(22,9,1236,111,22,false,true);
    drawBadge();
    FT_Face brand=wordmarkFace?wordmarkFace:face;
-   if(brand){
-     // Transform the vector outline before FreeType rasterizes it. This keeps
-     // the antialias coverage intact instead of shifting bitmap scanlines.
-     FT_Matrix italic{0x10000,0x2600,0,0x10000};
-     FT_Set_Transform(brand,&italic,nullptr);
-     constexpr FT_Int32 flags=FT_LOAD_NO_HINTING|FT_LOAD_NO_BITMAP|FT_LOAD_TARGET_NORMAL;
-     const int split=text(110,54,39,"NS2x",c.fg,100,255,brand,flags);
-     const int end=text(split+2,54,39,"PCSX",sea,127,255,brand,flags);
-     FT_Set_Transform(brand,nullptr,nullptr);
-     strip(111,61,std::max(1,end-111),2,orchid,sea);
-   }
+   const int split=text(110,53,37,"NS2x",c.fg,102,255,brand);
+   const int brandEnd=text(split+2,53,37,"PCSX",sea,111,255,brand);
+   strip(111,61,std::max(1,brandEnd-111),2,orchid,sea);
    glass(319,24,118,33,12,false);
-   text(336,47,15,"ENHANCED",c.fg,96);
+   text(335,46,15,"ENHANCED",c.fg,96,255,wordmarkFace);
    text(455,48,16,"PLAYSTATION  /  "+std::to_string(pixels.h)+"p UI",c.dim,286);
    const char* tabs[]={"ALL GAMES","FAVOURITES","RECENT","NAS"};
    key(ns2ui::Zl.x,76,ns2ui::Zl.w,"ZL");
@@ -318,7 +316,7 @@ struct App {
      const auto t=ns2ui::category(i);
      glass(t.x,75,t.w,33,12,i==category);
      if(i==category)rounded(t.x+8,102,t.w-16,3,1,c.accent);
-     text(t.x+10,98,17,tabs[i],c.fg,t.w-20);
+     text(t.x+10,98,17,tabs[i],c.fg,t.w-20,255,i==category?wordmarkFace:face);
    }
    key(ns2ui::Zr.x,76,ns2ui::Zr.w,"ZR");
    const auto search=ns2ui::SearchBar;
@@ -390,7 +388,7 @@ struct App {
  void drawMenu(bool paused){
    const auto& c=p();overlay(0,0,W,H,0x030610,165);
    glass(218,76,844,571,26,false,true);
-   text(259,131,34,paused?"Game paused":"Settings",c.fg);
+   text(259,131,34,paused?"Game paused":"Settings",c.fg,750,255,wordmarkFace);
    text(260,157,18,paused?clean(stem(playing.name)):"Customize NS2xPCSX and manage your library",c.dim,734);
    static const char* resolutionLabels[]={"Standard (720p)","1440p docked","4K docked"};
    const vector<string> labels=paused?vector<string>{"Resume game","Game screen size","Top crop","Save state","Load state","Cheats","Reset game","Return to library"}:
@@ -416,7 +414,7 @@ struct App {
  void drawCheats(){
    const auto& c=p();overlay(0,0,W,H,0x030610,165);
    glass(212,63,856,594,26,false,true);
-   text(260,124,34,"In-game cheats",c.fg);
+   text(260,124,34,"In-game cheats",c.fg,750,255,wordmarkFace);
    const string title=clean(stem(playing.name))+(cheatSerial.empty()?"":"  |  "+cheatSerial);
    text(260,155,18,title,c.dim,760);
    if(cheats.empty()){
@@ -929,10 +927,10 @@ struct App {
    fsUp=R_SUCCEEDED(romfsInit());if(!fsUp)return 1;
    mkdir("sdmc:/switch",0777);mkdir(home.c_str(),0777);mkdir(saves.c_str(),0777);mkdir(coverdir.c_str(),0777);mkdir(biosdir.c_str(),0777);mkdir(cacheDir.c_str(),0777);
    mkdir("sdmc:/roms",0777);mkdir("sdmc:/roms/ps1",0777);
-   if(FT_Init_FreeType(&ft)||FT_New_Face(ft,"romfs:/Roboto-Regular.ttf",0,&face)){
+   if(FT_Init_FreeType(&ft)||FT_New_Face(ft,"romfs:/OpenSans-Regular.ttf",0,&face)){
      mark("font unavailable");return 2;
    }
-   if(FT_New_Face(ft,"romfs:/Roboto-Bold.ttf",0,&wordmarkFace))wordmarkFace=nullptr;
+   if(FT_New_Face(ft,"romfs:/OpenSans-Semibold.ttf",0,&wordmarkFace))wordmarkFace=nullptr;
    if(!openFramebuffer({W,H})){mark("framebuffer create failed");return 3;}
    padConfigureInput(1,HidNpadStyleSet_NpadStandard);padInitializeDefault(&pad);hidInitializeTouchScreen();
    restore();scan();padUpdate(&pad);

@@ -31,14 +31,14 @@ fetch() {
 STB=6b5799bae8a1fe3792691ef4b72ae26434c3e799
 fetch "https://raw.githubusercontent.com/nothings/stb/$STB/stb_image.h" "$W/include/stb_image.h"
 fetch "https://raw.githubusercontent.com/nothings/stb/$STB/LICENSE" "$W/stb-LICENSE"
-FONT=39570bea1f6cabad9ffd5fae5e59b05f8cfc79e2
-BASE="https://raw.githubusercontent.com/Rodpad/SW2NES/$FONT/hbmenu/romfs"
-fetch "$BASE/Roboto-Regular.ttf" "$W/romfs/Roboto-Regular.ttf"
-fetch "$BASE/Roboto-Bold.ttf" "$W/romfs/Roboto-Bold.ttf"
-fetch "$BASE/licenses/roboto-Apache-2.0.txt" "$W/Roboto-LICENSE"
+# Build the UI font payload entirely from the bundled, checksum-pinned assets.
+mkdir -p "$W/romfs"
+rm -f "$W/romfs/Roboto-Regular.ttf" "$W/romfs/Roboto-Bold.ttf"
+install -m 0644 "$ROOT"/assets/fonts/OpenSans-{Regular,Semibold}.ttf \
+  "$ROOT"/assets/fonts/{OpenSans-Apache-2.0,NOTICE}.txt "$W/romfs/"
 (cd "$W/romfs"; sha256sum -c <<'END'
-b2efabca5ea4bc56eea829713706b5cd0788b82aca153bd4adde9b1573933b4f  Roboto-Regular.ttf
-9287925cae90ac480804094ff0876832065e2db116470da1f524d79ed9c18b70  Roboto-Bold.ttf
+e64e508b2aa2880f907e470c4550980ec4c0694d103a43f36150ac3f93189bee  OpenSans-Regular.ttf
+aa3b0ef53db12e3d45094030cac0e69d384e44cc5978643dd4390041cad546e2  OpenSans-Semibold.ttf
 END
 )
 base64 -d "$ROOT/assets/icon.jpg.b64" > "$W/icon.jpg"
@@ -51,6 +51,6 @@ aarch64-none-elf-g++ -std=gnu++17 -mcpu=cortex-a78c+crypto -mtp=soft -fPIE -O2 \
  -L"$P2/lib" -L"$PL/lib" -L"$NX/lib" -L"$W/smb-install/lib" \
  -Wl,--start-group "$W/core/pcsx_rearmed_libretro_libounce.a" -lsmb2 -lfreetype -lharfbuzz -lpng16 -lbz2 -lz -lnx -lm -Wl,--end-group \
  -o "$W/NS2xPCSX.elf"
-nacptool --create 'NS2xPCSX' 'SwitchNest' '0.1.4' "$W/NS2xPCSX.nacp"
+nacptool --create 'NS2xPCSX' 'SwitchNest' '0.1.5' "$W/NS2xPCSX.nacp"
 elf2nro "$W/NS2xPCSX.elf" "$ROOT/dist/NS2xPCSX.nro" --nacp="$W/NS2xPCSX.nacp" --icon="$W/icon.jpg" --romfsdir="$W/romfs"
 (cd "$ROOT/dist"; sha256sum NS2xPCSX.nro > SHA256SUMS)

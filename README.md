@@ -82,3 +82,16 @@ See [LICENSE](LICENSE) and the bundled third-party notices.
 ## Glass interface test build
 
 The v0.1.4 test build restyles the gallery, search, settings, pause and cheat menus. Open **Y → Settings → Docked library resolution** to choose **Standard (720p)**, **1440p docked**, or **4K docked** for the current session. Higher resolutions are for the library and its settings only; gameplay and the existing scaling controls are unchanged. The high-resolution renderer returns to Standard when unavailable. Native compilation and offscreen rendering passed; real docked operation and performance remain unverified.
+
+## Typography update
+
+v0.1.5 uses Open Sans Regular and Semibold for UI text, with grayscale antialiasing, a clean upright wordmark, rebalanced button labels, and width-aware truncation. The bundled fonts and license are in `assets/fonts/`. Emulation and gameplay rendering are unchanged.
+
+To run the optional typography regression on a host with FreeType development headers:
+
+```sh
+c++ -std=c++17 -O2 -Isrc tests/typography_test.cpp $(pkg-config --cflags --libs freetype2) -o /tmp/ns2xpcsx-typography
+/tmp/ns2xpcsx-typography
+```
+
+This checks text widths and grayscale hinting at the standard, 1440p, and 2160p UI scales without booting a game.
