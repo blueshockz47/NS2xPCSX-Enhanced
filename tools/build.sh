@@ -51,6 +51,6 @@ aarch64-none-elf-g++ -std=gnu++17 -mcpu=cortex-a78c+crypto -mtp=soft -fPIE -O2 \
  -L"$P2/lib" -L"$PL/lib" -L"$NX/lib" -L"$W/smb-install/lib" \
  -Wl,--start-group "$W/core/pcsx_rearmed_libretro_libounce.a" -lsmb2 -lfreetype -lharfbuzz -lpng16 -lbz2 -lz -lnx -lm -Wl,--end-group \
  -o "$W/NS2xPCSX.elf"
-nacptool --create 'NS2xPCSX' 'SwitchNest' '0.1.1' "$W/NS2xPCSX.nacp"
+nacptool --create 'NS2xPCSX' 'SwitchNest' '0.1.2' "$W/NS2xPCSX.nacp"
 elf2nro "$W/NS2xPCSX.elf" "$ROOT/dist/NS2xPCSX.nro" --nacp="$W/NS2xPCSX.nacp" --icon="$W/icon.jpg" --romfsdir="$W/romfs"
 (cd "$ROOT/dist"; sha256sum NS2xPCSX.nro > SHA256SUMS)

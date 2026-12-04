@@ -4,11 +4,11 @@
 
 PlayStation (PS1) emulator for **Nintendo Switch 2** running in **kaiHEN**. Browse your games from the SD card or NAS with a controller or touchscreen.
 
-**Current test build: v0.1.1.** The Switch 2 build and automated checks passed. Real-game performance, compatibility, and live NAS play still need hardware testing.
+**Current test build: v0.1.2.** The Switch 2 build and automated checks passed. Real-game performance, compatibility, and live NAS play still need hardware testing.
 
 ## Quick start
 
-1. Copy the `switch` folder from `NS2xPCSX-v0.1.1-test.zip` to the root of your SD card. The app should be at `/switch/NS2xPCSX/NS2xPCSX.nro`. If you already have the app, replace only the `.nro` to keep your saves and settings.
+1. Copy the `switch` folder from `NS2xPCSX-v0.1.2-test.zip` to the root of your SD card. The app should be at `/switch/NS2xPCSX/NS2xPCSX.nro`. If you already have the app, replace only the `.nro` to keep your saves and settings.
 2. Put your own **512 KiB PS1 BIOS dump** in `/switch/NS2xPCSX/bios/`. Recommended filenames: `scph5500.bin`, `scph5501.bin`, or `scph5502.bin`.
 3. Put your own game images in `/roms/ps1/`. The library reads **CHD, CUE/BIN, PBP, and ISO**. For CUE/BIN, keep the files together and select the CUE.
 4. Open **NS2xPCSX** in kaiHEN. Try one local game before setting up the NAS.
@@ -20,6 +20,7 @@ No game images or BIOS files are included. If you don't have the test ZIP, see [
 - **Library:** Press **A** or double-tap to play. Press **+** to switch between list and grid, **L/R** to page, **ZL/ZR** to change category, and **Y** for settings. Tap **Search** or press **−** to open the keyboard.
 - **Pause menu:** Hold **L + R**, then press **+** to change screen size, save or load a state, use cheats, reset, or return to the library.
 - **Cover art:** Put a PNG or JPEG up to 1024 × 1024 in `/switch/NS2xPCSX/covers/`, using the game's filename without its extension. For example, `Example.chd` uses `Example.png`.
+- **Display:** In **Y → Settings**, choose **Game filter → 2x Bilinear** to soften jagged edges or leave it at **Nearest** for crisp pixels. **FPS counter** shows measured emulation speed versus the game's target, not the display refresh rate. Both options are off by default.
 - **Appearance:** OLED Black is the default for new installs. Your saved theme stays unchanged when you update.
 
 <details>
@@ -48,7 +49,7 @@ password=YOUR_PASSWORD
 
 Use your NAS IPv4 address and a dedicated read-only account. Leave `folder=` blank to use the share root. Keep the file private: it stores your password.
 
-In the library, open **Y → Refresh NAS library**, then switch to the **NAS** category. The app copies one standalone **CHD or PBP** (up to **900 MiB**) to the SD card before play. Keep enough free space for the whole disc. **B** cancels the copy, and the app never writes to the NAS.
+In the library, open **Y → Refresh NAS library**, then switch to the **NAS** category. The app copies one standalone **CHD or PBP** (up to **900 MiB**) to the SD card before play. Keep enough free space for the whole disc. **B** cancels the copy, and the app never writes to the NAS. Relaunching the same NAS game in one app session can reuse its SD copy after checking that the NAS file still matches. The copy is removed when you exit normally or switch to another NAS game.
 
 </details>
 
@@ -72,6 +73,6 @@ The build produces `dist/NS2xPCSX.nro`. It uses the PCSX ReARMed interpreter, no
 - **SwitchNest**: NS2xPCSX frontend, Switch 2 integration, and launcher art.
 - **[PCSX ReARMed](https://github.com/libretro/pcsx_rearmed)** and upstream **PCSX** contributors: PS1 emulation.
 - **[Libretro Database](https://github.com/libretro/libretro-database)**, **Redump**, and original cheat authors: [disc metadata and cheat catalog](assets/psx-cheats-NOTICE.txt). The catalog is shipped separately under CC BY-SA 4.0.
-- **[libsmb2](https://github.com/sahlberg/libsmb2)**, **[stb](https://github.com/nothings/stb)**, and **Roboto**: NAS access, cover decoding, and fonts. Thanks to **[Rodpad / SW2NES](https://github.com/Rodpad/SW2NES)** for the Roboto asset source used by the build.
+- **[libsmb2](https://github.com/sahlberg/libsmb2)**, **[stb](https://github.com/nothings/stb)**, and **Roboto**: NAS access, cover decoding, and the interface font. The launcher wordmark uses **Open Sans** outlines. Thanks to **[Rodpad / SW2NES](https://github.com/Rodpad/SW2NES)** for the Roboto asset source used by the build.
 
 See [LICENSE](LICENSE) and the bundled third-party notices.

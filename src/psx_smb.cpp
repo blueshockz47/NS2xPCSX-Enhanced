@@ -203,7 +203,10 @@ class Partial {
 
 bool download_game(const Config& cfg, const std::string& name, const std::string& sd_path,
                    std::atomic<std::uint64_t>* bytes_written, std::atomic<std::uint64_t>* total_bytes,
-                   const std::atomic<bool>* cancel) {
+                   const std::atomic<bool>* cancel, const CachedDisc* cached,
+                   DiscStamp* stamp, bool* reused) {
+  if(stamp)*stamp={};
+  if(reused)*reused=false;
   auto publish = [](std::atomic<std::uint64_t>* out, std::uint64_t n) {
     if (out) out->store(n, std::memory_order_relaxed);
   };
@@ -229,12 +232,13 @@ bool download_game(const Config& cfg, const std::string& name, const std::string
   if (smb2_fstat(s.get(), file.get(), &before) != 0 || !file_status(before) || stopped()) return false;
   publish(total_bytes, before.smb2_size);
 
-  constexpr std::uint32_t max_chunk = 256 * 1024;
+  auto stamp_of=[](const smb2_stat_64& st){
+    return DiscStamp{st.smb2_size,st.smb2_mtime,st.smb2_mtime_nsec,st.smb2_ctime,st.smb2_ctime_nsec};
+  };
+  const auto current=stamp_of(before);
+  constexpr std::uint32_t max_chunk = 1024 * 1024;
   const auto limit = std::min(max_chunk, smb2_get_max_read_size(s.get()));
   if (limit == 0) return false;
-  std::unique_ptr<std::uint8_t[]> buffer(new (std::nothrow) std::uint8_t[limit]);
-  if (!buffer) return false;
-
   // Verify content before creating a local partial file; extensions alone are not trusted.
   std::array<std::uint8_t, 40> header{};
   std::uint64_t offset = 0;
@@ -245,6 +249,29 @@ bool download_game(const Config& cfg, const std::string& name, const std::string
     offset += static_cast<std::uint64_t>(got);
   }
   if (stopped() || !valid_game_header(name, header.data(), header.size(), before.smb2_size)) return false;
+  if(cached && reused && cached->stamp.matches(current)){
+    struct stat st{};
+    if(::stat(cached->path.c_str(),&st)==0 && S_ISREG(st.st_mode) &&
+       static_cast<std::uint64_t>(st.st_size)==current.size){
+      std::array<std::uint8_t,40> local{};
+      if(auto* f=std::fopen(cached->path.c_str(),"rb")){
+        const auto n=std::fread(local.data(),1,local.size(),f);
+        std::fclose(f);
+        if(n==local.size() && local==header){
+          smb2_stat_64 checked{};
+          if(smb2_fstat(s.get(),file.get(),&checked)!=0 || !file_status(checked) ||
+             !current.matches(stamp_of(checked)) ||
+             smb2_close(s.get(),file.release())!=0 || stopped())return false;
+          publish(bytes_written,current.size);
+          if(stamp)*stamp=current;
+          *reused=true;
+          return true;
+        }
+      }
+    }
+  }
+  std::unique_ptr<std::uint8_t[]> buffer(new (std::nothrow) std::uint8_t[limit]);
+  if (!buffer) return false;
   Partial partial(sd_path);
   if (!partial.ready() || !partial.append(header.data(), header.size())) return false;
   publish(bytes_written, offset);
@@ -263,9 +290,12 @@ bool download_game(const Config& cfg, const std::string& name, const std::string
   smb2_stat_64 after{};
   if (smb2_fstat(s.get(), file.get(), &after) != 0 || !file_status(after) ||
       before.smb2_size != after.smb2_size || before.smb2_mtime != after.smb2_mtime ||
-      before.smb2_mtime_nsec != after.smb2_mtime_nsec) return false;
+      before.smb2_mtime_nsec != after.smb2_mtime_nsec || before.smb2_ctime != after.smb2_ctime ||
+      before.smb2_ctime_nsec != after.smb2_ctime_nsec) return false;
   if (smb2_close(s.get(), file.release()) != 0 || stopped()) return false;
-  return partial.publish(sd_path);
+  if(!partial.publish(sd_path))return false;
+  if(stamp)*stamp=current;
+  return true;
 }
 #endif
 }

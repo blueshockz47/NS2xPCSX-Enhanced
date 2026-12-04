@@ -4,6 +4,7 @@
 #include "psx_core.h"
 #include "psx_cheats.h"
 #include "psx_video.h"
+#include "psx_ui_config.h"
 #include "touch_gate.h"
 #include "page.h"
 #include "menu_hint.h"
@@ -89,7 +90,7 @@ struct App {
  enum class Mode { Library, Settings, Playing, Pause, Cheats }; Mode mode=Mode::Library;
  enum class Job { None, Scan, Load }; Job job=Job::None;
  Thread worker{}; std::atomic<bool> done{false}; bool success=false; ns2smb::Config cfg; Game queued{}, playing{};
- vector<string> names; string saveBase,remotePath; bool core=false; uint32_t cardCrc=0;
+ vector<string> names; string saveBase,remotePath,cachedId; ns2smb::CachedDisc cached; ns2smb::DiscStamp remoteStamp; bool reused=false; bool core=false; uint32_t cardCrc=0;
  vector<psxcheat::Entry> cheats;
  string cheatSerial;
  bool cheatsLoaded=false,cheatsUsed=false;
@@ -103,6 +104,9 @@ struct App {
  ns2ui::DpadMotion badgeMotion; ns2ui::PageRepeat pageRepeat; ns2ui::ExitConfirm exitConfirm; float badgeX=0,badgeY=0; u64 badgeTick=0;
  int screenSize=1; double resampleCarry=0;
  ns2ui::ScalePlan gameScale;
+ ns2ui::Bilinear2xPlan bilinearScale;
+ ns2ui::FpsCounter fpsDisplay;
+ bool bilinear=false,showFps=false;
  u64 fpsStart=0;unsigned fpsFrames=0;bool fpsLogged=false;
  static u64 now(){return armTicksToNs(armGetSystemTick());}
  const Palette& p() const{return themes[theme];}
@@ -339,20 +343,20 @@ struct App {
    text(259,131,34,paused?"Game paused":"Settings",c.fg);
    text(260,157,18,paused?clean(stem(playing.name)):"Customize NS2xPCSX and manage your library",c.dim,734);
    const vector<string> labels=paused?vector<string>{"Resume game","Game screen size","Save state","Load state","Cheats","Reset game","Return to library"}:
-       vector<string>{"Theme","Game audio","Game screen size","Touch controls","Refresh NAS library","Rescan cover art"};
+       vector<string>{"Theme","Game audio","Game screen size","Touch controls","Game filter","FPS counter","Refresh NAS library","Rescan cover art"};
    const vector<string> values=paused?vector<string>{"",ns2ui::screenNames[screenSize],"","","","",""}:
-       vector<string>{c.name,sound?"On":"Off",ns2ui::screenNames[screenSize],touchEnabled?"On":"Off","",""};
+       vector<string>{c.name,sound?"On":"Off",ns2ui::screenNames[screenSize],touchEnabled?"On":"Off",bilinear?"2x Bilinear":"Nearest",showFps?"On":"Off","",""};
    text(260,188,16,paused?"PLAY & SAVE":"DISPLAY & INPUT",c.accent);
-   const int split=4;
-   text(260,paused?379:398,16,paused?"GAME SESSION":"LIBRARY",c.accent);
+   const int split=paused?4:6;
+   text(260,paused?379:433,16,paused?"GAME SESSION":"LIBRARY",c.accent);
    for(size_t i=0;i<labels.size();++i){
-     int y=199+static_cast<int>(i)*(paused?39:44)+(static_cast<int>(i)>=split?30:0);
-     rounded(260,y,760,paused?36:40,12,menu==static_cast<int>(i)?mix(c.sel,c.accent,49):c.panel);
-     if(menu==static_cast<int>(i))rounded(264,y+5,4,30,2,c.accent);
-     text(280,y+27,23,labels[i],c.fg,440);
-     if(!values[i].empty())text(762,y+27,21,values[i],c.fg,246);
+     int y=199+static_cast<int>(i)*(paused?39:36)+(static_cast<int>(i)>=split?30:0);
+     rounded(260,y,760,paused?36:33,12,menu==static_cast<int>(i)?mix(c.sel,c.accent,49):c.panel);
+     if(menu==static_cast<int>(i))rounded(264,y+5,4,24,2,c.accent);
+     text(280,y+25,22,labels[i],c.fg,440);
+     if(!values[i].empty())text(762,y+25,20,values[i],c.fg,246);
    }
-   if(now()<noteUntil)text(262,paused?557:543,18,notice,c.accent,718);
+   if(now()<noteUntil)text(262,paused?557:552,18,notice,c.accent,718);
    rect(260,569,760,1,c.line);
    binding(260,587,33,"A","Select",166,true);
    binding(450,587,66,"<  >","Change value",286);
@@ -428,6 +432,15 @@ struct App {
    entry.active=!entry.active;
    say(entry.active?"Code enabled":"Code off. Previous effects may last until restart.");
  }
+ void drawFps(){
+   if(!showFps)return;
+   const auto& c=p();
+   char label[32];
+   if(fpsDisplay.fps()>0)snprintf(label,sizeof label,"FPS %.1f / %.1f",fpsDisplay.fps(),psx::fps());
+   else snprintf(label,sizeof label,"FPS ... / %.1f",psx::fps());
+   rounded(1058,16,206,35,10,c.bg);
+   text(1071,40,19,label,c.fg,183);
+ }
  void drawLaunchHint(){
    const unsigned a=ns2ui::hintOpacity(gameHintStarted,now());
    if(!a)return;
@@ -471,7 +484,8 @@ struct App {
  static void runWorker(void* data){
    auto& a=*static_cast<App*>(data);
    try { a.success=a.job==Job::Scan?ns2smb::games(a.cfg,a.names):
-       ns2smb::download_game(a.cfg,a.queued.name,a.remotePath,&a.transferAt,&a.transferTotal,&a.cancelTransfer); }
+       ns2smb::download_game(a.cfg,a.queued.name,a.remotePath,&a.transferAt,&a.transferTotal,&a.cancelTransfer,
+         a.cachedId==a.queued.id?&a.cached:nullptr,&a.remoteStamp,&a.reused); }
    catch(...){a.success=false;}
    a.done.store(true,std::memory_order_release);
  }
@@ -486,7 +500,7 @@ struct App {
    if(job!=Job::None){say("A NAS request is already running");return;}
    vector<uint8_t> b;ns2smb::Config next;
    if(!fileRead(home+"/smb.conf",b,4096)||!ns2smb::parse(string(b.begin(),b.end()),next)){say("Check smb.conf on your SD card");return;}
-   cfg=std::move(next);nas.clear();rebuild();
+   dropCache();cfg=std::move(next);nas.clear();rebuild();
    say(startJob(Job::Scan)?"Connecting to your NAS...":"Could not start NAS networking");
  }
  void poll(){
@@ -496,8 +510,16 @@ struct App {
    if(op==Job::Scan){
      if(success)for(const auto& n:names)nas.push_back({n,n,"nas:"+cfg.host+"/"+cfg.share+"/"+cfg.folder+"/"+n,true});
      rebuild();say(success?"NAS library refreshed":"NAS connection failed");
-   } else if(success && !cancelTransfer.load() && mode==Mode::Library){openGame(queued,remotePath);}
-   else {remove(remotePath.c_str());remotePath.clear();mark("SMB transfer not completed");say(cancelTransfer.load()?"Copy cancelled":"Could not cache the NAS disc");}
+   } else if(success && !cancelTransfer.load() && mode==Mode::Library){
+     if(reused){remotePath=cached.path;mark("SMB: reused verified SD copy");}
+     else {dropCache();cached={remotePath,remoteStamp};cachedId=queued.id;mark("SMB: completed new SD copy");}
+     openGame(queued,remotePath);
+     if(!core)dropCache();
+   } else {
+     if(!remotePath.empty())remove(remotePath.c_str());
+     remotePath.clear();mark("SMB transfer not completed");
+     say(cancelTransfer.load()?"Copy cancelled":"Could not cache the NAS disc");
+   }
  }
  static bool accessible(const string& path) {
    struct stat st{}; return stat(path.c_str(),&st)==0&&S_ISREG(st.st_mode)&&st.st_size>0;
@@ -527,7 +549,9 @@ struct App {
    mark(fromTouch?"input: touch release":"input: controller");
    touchGate.suspend();pendingTouch.clear();
    if(g.nas){
-     queued=g;transferAt=0;transferTotal=0;cancelTransfer=false;
+     if(!hasBios()){say("Add your PS1 BIOS to the app's bios folder");mark("BIOS file missing");return;}
+     if(cachedId!=g.id)dropCache();
+     queued=g;transferAt=0;transferTotal=0;cancelTransfer=false;reused=false;remoteStamp={};
      remotePath=cacheDir+"/disc-"+std::to_string(now())+(suffix(g.name,".chd")?".chd":".pbp");
      if(!startJob(Job::Load)){remotePath.clear();say("Could not start NAS networking");}
      return;
@@ -554,12 +578,19 @@ struct App {
      auto* card=psx::memoryCard();const size_t n=psx::memoryCardSize(); vector<uint8_t> data;
      if(card&&n&&n<=1024*1024&&fileRead(saveBase+".mcr",data,1024*1024)&&data.size()==n)memcpy(card,data.data(),n);
      cardCrc=card&&n?crc32(0,card,n):0;
-     frames=0;gameHintStarted=0;attemptedAudio=false;fpsStart=0;fpsFrames=0;fpsLogged=false;deadline=now();mode=Mode::Playing;mark("disc loaded");
+     frames=0;gameHintStarted=0;attemptedAudio=false;fpsDisplay.reset();fpsStart=0;fpsFrames=0;fpsLogged=false;deadline=now();mode=Mode::Playing;mark("disc loaded");
      recent.erase(std::remove(recent.begin(),recent.end(),g.id),recent.end());recent.insert(recent.begin(),g.id);
      if(recent.size()>64)recent.resize(64);
    }catch(...){mark("core initialization threw");psx::close();core=false;mode=Mode::Library;say("The game could not start");cleanCache();}
  }
- void cleanCache(){if(!remotePath.empty()){remove(remotePath.c_str());remotePath.clear();}}
+ void cleanCache(){
+   if(!remotePath.empty()&&remotePath!=cached.path)remove(remotePath.c_str());
+   remotePath.clear();
+ }
+ void dropCache(){
+   if(!cached.path.empty())remove(cached.path.c_str());
+   cached={};cachedId.clear();
+ }
  void audioStart() {
    attemptedAudio=true;if(!sound)return;mark("initializing audio");
    if(R_FAILED(audoutInitialize())){mark("audio unavailable");return;}
@@ -639,6 +670,7 @@ struct App {
      try{psx::tick(buttons);}catch(...){mark("core frame failed");stopGame();say("The game stopped. See launch.log.");return;}
      ++frames;if(frames==1){gameHintStarted=now();mark("first emulation frame returned");}
      if(!attemptedAudio&&frames==8)audioStart();
+     if(showFps)fpsDisplay.frame(now());
      audioPush(); if(frames==60)mark("60 emulation frames returned");
      if(frames%300==0)battery();
      if(!fpsLogged&&frames>=60){
@@ -657,7 +689,7 @@ struct App {
    if(mode!=Mode::Library){pageRepeat.suspend((held&shoulder)!=0);exitConfirm.reset();}
    if(mode==Mode::Playing){
      constexpr u64 combo=HidNpadButton_L|HidNpadButton_R|HidNpadButton_Plus;
-     if((held&combo)==combo&&(press&combo)){mode=Mode::Pause;gameHintStarted=0;menu=0;fpsStart=0;fpsFrames=0;audioStop();return;}
+     if((held&combo)==combo&&(press&combo)){mode=Mode::Pause;gameHintStarted=0;menu=0;fpsDisplay.reset();fpsStart=0;fpsFrames=0;audioStop();return;}
      frame(held);return;
    }
    if(mode==Mode::Cheats){
@@ -675,7 +707,7 @@ struct App {
    }
    if(mode==Mode::Settings||mode==Mode::Pause){
      bool pause=mode==Mode::Pause;
-     const int count=pause?7:6;
+     const int count=pause?7:8;
      if(press&HidNpadButton_Up)menu=(menu+count-1)%count;
      if(press&HidNpadButton_Down)menu=(menu+1)%count;
      if(press&HidNpadButton_B || ((press&HidNpadButton_A)&&pause&&menu==0)){
@@ -686,6 +718,11 @@ struct App {
      }
      if(menu==(pause?1:2)&&(press&(HidNpadButton_A|HidNpadButton_Left|HidNpadButton_Right))){
        screenSize=(screenSize+((press&HidNpadButton_Left)?2:1))%3;return;
+     }
+     if(!pause&&(menu==4||menu==5)&&(press&(HidNpadButton_A|HidNpadButton_Left|HidNpadButton_Right))){
+       if(menu==4)bilinear=!bilinear;else showFps=!showFps;
+       saveUi();
+       return;
      }
      if(press&HidNpadButton_A){
        if(pause){
@@ -702,8 +739,8 @@ struct App {
          if(menu==0)theme=(theme+1)%std::size(themes);
          if(menu==1)sound=!sound;
          if(menu==3){touchEnabled=!touchEnabled;touchGate.suspend();pendingTouch.clear();}
-         if(menu==4)refreshNas();
-         if(menu==5){art.clear();say("Cover cache refreshed");}
+         if(menu==6)refreshNas();
+         if(menu==7){art.clear();say("Cover cache refreshed");}
        }
      }
      return;
@@ -788,9 +825,10 @@ struct App {
  }
  void restore(){
    std::ifstream f(home+"/enhanced-ui.txt");string line;
-   if(std::getline(f,line)&&(line.size()>=3&&line.size()<=5)){
-     grid=line[0]=='1';sound=line[1]=='1';touchEnabled=line.size()==3||line[3]=='1';if(line[2]>='0'&&line[2]<'0'+static_cast<int>(std::size(themes)))theme=line[2]-'0';
-     if(line.size()==5)screenSize=std::clamp(line[4]-'0',0,2);
+   if(std::getline(f,line)){
+     const auto c=ns2ui::UiConfig::parse(line,std::size(themes));
+     grid=c.grid;sound=c.sound;theme=c.theme;touchEnabled=c.touch;screenSize=c.screen;
+     bilinear=c.bilinear;showFps=c.fps;
    }
    int total=0;while(total++<256&&std::getline(f,line)){
      if(line.size()>2048)continue;
@@ -799,7 +837,7 @@ struct App {
    }
  }
  void saveUi(){
-   string out=string(grid?"1":"0")+(sound?"1":"0")+std::to_string(theme)+(touchEnabled?"1":"0")+std::to_string(screenSize)+"\n";
+   string out=ns2ui::UiConfig{grid,sound,touchEnabled,bilinear,showFps,theme,screenSize}.line()+"\n";
    auto put=[&](const string& id,const char* prefix){if(id.find('\n')==string::npos&&out.size()<65536)out+=prefix+id+"\n";};
    for(const auto& f:favorites)put(f,"F ");for(const auto& r:recent)put(r,"R ");
    writeSafe(home+"/enhanced-ui.txt",out.data(),out.size());
@@ -829,9 +867,11 @@ struct App {
          const auto r=ns2ui::gameRect(screenSize,image.w,image.h);
          rect(0,0,W,r.y,0x070b11);rect(0,r.y+r.h,W,H-r.y-r.h,0x070b11);
          rect(0,r.y,r.x,r.h,0x070b11);rect(r.x+r.w,r.y,W-r.x-r.w,r.h,0x070b11);
-         gameScale.draw(image.pixels.data(),image.w,image.h,buf+r.y*stride+r.x,stride,r.w,r.h);
+         auto* target=buf+r.y*stride+r.x;
+         if(bilinear)bilinearScale.draw(image.pixels.data(),image.w,image.h,target,stride,r.w,r.h);
+         else gameScale.draw(image.pixels.data(),image.w,image.h,target,stride,r.w,r.h);
        }else rect(0,0,W,H,0x070b11);
-       if(mode==Mode::Pause)drawMenu(true);else if(mode==Mode::Cheats)drawCheats();else if(mode==Mode::Playing&&frames>0)drawLaunchHint();
+       if(mode==Mode::Pause)drawMenu(true);else if(mode==Mode::Cheats)drawCheats();else if(mode==Mode::Playing&&frames>0){drawLaunchHint();drawFps();}
      } else {drawLibrary();if(mode==Mode::Settings)drawMenu(false);}
      framebufferEnd(&fb);
    }
@@ -840,7 +880,7 @@ struct App {
  ~App(){
    if(job!=Job::None){cancelTransfer=true;threadWaitForExit(&worker);threadClose(&worker);}
    if(core){battery();audioStop();psx::close();mark("clean exit from game");}
-   cleanCache();
+   cleanCache();dropCache();
    if(socketUp)socketExit();
    if(fbUp)framebufferClose(&fb);
    if(wordmarkFace)FT_Done_Face(wordmarkFace);

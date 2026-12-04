@@ -13,6 +13,15 @@ done
 "$tmp/cheats" "$tmp/psx-cheats.tsv"
 "$tmp/video"
 bash tools/core.sh host
+if [[ ! -f .work/libsmb2/include/smb2/libsmb2.h ]]; then
+  mkdir -p .work/libsmb2
+  git -C .work/libsmb2 init -q
+  git -C .work/libsmb2 fetch -q --depth 1 https://github.com/sahlberg/libsmb2.git 306b5ddd8d6048d9d77e1ae194b12abe617f156e
+  git -C .work/libsmb2 checkout -q --detach FETCH_HEAD
+fi
+"${CXX:-c++}" -std=c++17 -O2 -Wall -Wextra -Werror -Isrc -I.work/libsmb2/include \
+  tests/smb_cache_test.cpp src/psx_smb.cpp -o "$tmp/smb-cache"
+(cd "$tmp"; ./smb-cache)
 CORE="$PWD/.work/core"
 python3 tools/make_fixture.py "$tmp/fixture.exe"
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Isrc -I"$CORE/deps/libretro-common/include" \
