@@ -5,6 +5,7 @@
 #include "psx_cheats.h"
 #include "psx_video.h"
 #include "psx_ui_config.h"
+#include "psx_glass.h"
 #include "touch_gate.h"
 #include "page.h"
 #include "menu_hint.h"
@@ -71,7 +72,7 @@ static string clean(string s){for(char& c:s)if(static_cast<unsigned char>(c)<32)
 struct Palette {uint32_t bg,panel,line,fg,dim,accent,sel; const char* name;};
 constexpr Palette themes[]={
  {0x0c192b,0x152b43,0x46617c,0xe4f3ff,0xa7c2d9,0x42c7c9,0x244a65,"Midnight Ocean"},
- {0x08090c,0x15161e,0x3f4350,0xf2f5fc,0xabb0bf,0x82bafa,0x263345,"OLED Black"},
+ {0x07121e,0x101d30,0x456479,0xf2f8ff,0xaac6da,0x75f5e4,0x173b4b,"OLED Black"},
  {0x21162c,0x30213e,0x604e79,0xf4eaff,0xc0aacd,0xbc8df6,0x4c3766,"Classic Violet"},
  {0xede7dc,0xf8f3ea,0xa39aed,0x28213d,0x544860,0x6357a8,0xd9cff3,"Retro Ivory"},
  {0x0b0d12,0x151924,0x596987,0xeef1f7,0xb0bccf,0xff867b,0x2b3550,"Dark"},
@@ -84,6 +85,9 @@ struct Game {string name,path,id; bool nas=false;};
 struct Cover {string name; vector<uint32_t> px; int w=0,h=0;};
 struct App {
  Framebuffer fb{}; bool fbUp=false, fsUp=false, socketUp=false;
+ ns2ui::UiPixels pixels{W,H}; int libraryResolution=0;
+ bool resolutionRejected=false; u64 lastUiFrame=0;
+ std::array<uint32_t,80*45> ambient{}; int ambientTheme=-1;
  FT_Library ft=nullptr; FT_Face face=nullptr,wordmarkFace=nullptr; PadState pad{}; uint32_t* buf=nullptr; unsigned stride=0;
  vector<Game> local,nas, shown; vector<Cover> art; std::set<string> favorites; vector<string> recent;
  string query,notice; u64 noteUntil=0, deadline=0, gameHintStarted=0; int selected=0,category=0,theme=1,menu=0; bool grid=true,quit=false,sound=true;
@@ -113,7 +117,8 @@ struct App {
  const Palette& p() const{return themes[theme];}
  static uint32_t pixel(uint32_t c){return 0xff000000u|((c&255)<<16)|(c&0xff00)|((c>>16)&255);}
  void rect(int x,int y,int w,int h,uint32_t c) {
-   int x2=std::min(W,x+w),y2=std::min(H,y+h);x=std::max(0,x);y=std::max(0,y);
+   int x2=pixels.x(std::min(W,x+w)),y2=pixels.y(std::min(H,y+h));
+   x=pixels.x(std::max(0,x));y=pixels.y(std::max(0,y));
    if(x>=x2||y>=y2)return;
    for(int yy=y;yy<y2;++yy)std::fill(buf+yy*stride+x,buf+yy*stride+x2,pixel(c));
  }
@@ -126,16 +131,16 @@ struct App {
  void overlay(int x,int y,int w,int h,uint32_t c,unsigned opacity){
    if(!opacity)return;
    if(opacity>=255){rect(x,y,w,h,c);return;}
-   int x2=std::min(W,x+w),y2=std::min(H,y+h);
-   for(int yy=std::max(0,y);yy<y2;++yy)for(int xx=std::max(0,x);xx<x2;++xx){
+   int x2=pixels.x(std::min(W,x+w)),y2=pixels.y(std::min(H,y+h));
+   for(int yy=pixels.y(std::max(0,y));yy<y2;++yy)for(int xx=pixels.x(std::max(0,x));xx<x2;++xx){
      auto& dst=buf[yy*stride+xx];dst=blend(dst,c,opacity);
    }
  }
  int text(int x,int y,int size,const string& s,uint32_t c,int maxw=1200,unsigned opacity=255,
           FT_Face custom=nullptr,FT_Int32 loadFlags=FT_LOAD_DEFAULT){
    FT_Face font=custom?custom:face;
-   if(!font||FT_Set_Pixel_Sizes(font,0,size)!=0)return x;
-   const int edge=x+maxw;
+   if(!font||FT_Set_Pixel_Sizes(font,0,pixels.font(size))!=0)return x;
+   const int edge=pixels.x(x+maxw);x=pixels.x(x);y=pixels.y(y);
    for(unsigned char k:s){
      if(k>=128)k='?';
      if(FT_Load_Char(font,k,FT_LOAD_RENDER|loadFlags)!=0)continue;
@@ -143,19 +148,28 @@ struct App {
      FT_Bitmap& b=g->bitmap;
      const int sx=x+g->bitmap_left,sy=y-g->bitmap_top;
      for(unsigned yy=0;yy<b.rows;++yy)for(unsigned xx=0;xx<b.width;++xx){
-       int ax=sx+xx,ay=sy+yy; if(ax<0||ax>=W||ay<0||ay>=H)continue;
+       int ax=sx+xx,ay=sy+yy; if(ax<0||ax>=pixels.w||ay<0||ay>=pixels.h)continue;
        unsigned a=b.buffer[yy*b.pitch+xx]*opacity/255; if(!a)continue;
        auto& dst=buf[ay*stride+ax];dst=blend(dst,c,a);
      }
      x+=g->advance.x>>6;
    }
-   return x;
+   return x*W/pixels.w;
  }
  void say(const string& msg){notice=msg;noteUntil=now()+4500000000ULL;}
  void scale(const uint32_t* data,int iw,int ih,int x,int y,int ow,int oh){
    if(!data||iw<=0||ih<=0||ow<=0||oh<=0||x<0||y<0||x+ow>W||y+oh>H)return;
-   for(int yy=0;yy<oh;++yy){const auto* row=data+(yy*ih/oh)*iw;auto* dst=buf+(y+yy)*stride+x;
-     for(int xx=0;xx<ow;++xx)dst[xx]=row[xx*iw/ow];}
+   const int dw=pixels.x(x+ow)-pixels.x(x),dh=pixels.y(y+oh)-pixels.y(y);
+   if(dw<=0||dh<=0)return;
+   auto* dst=buf+pixels.y(y)*stride+pixels.x(x);
+   int prior=-1;
+   for(int yy=0;yy<dh;++yy,dst+=stride){
+     const int sy=yy*ih/dh;
+     if(sy==prior){std::copy_n(dst-stride,dw,dst);continue;}
+     const auto* row=data+sy*iw;
+     for(int xx=0;xx<dw;++xx)dst[xx]=row[xx*iw/dw];
+     prior=sy;
+   }
  }
  const Cover& cover(const Game& g) {
    auto found=std::find_if(art.begin(),art.end(),[&](const Cover& a){return a.name==g.name;});
@@ -197,6 +211,47 @@ struct App {
      overlay(x+inset,y+h-1-line,w-inset*2,1,color,opacity);
    }
  }
+ void glass(int x,int y,int w,int h,int radius,bool active=false,bool raised=false){
+   const auto& c=p();const bool light=pale(c.panel);
+   const uint32_t edge=active?mix(c.accent,c.fg,38):mix(c.line,c.fg,raised?83:42);
+   const uint32_t body=active?mix(c.sel,c.accent,49):mix(c.panel,c.bg,raised?20:62);
+   const uint32_t shine=mix(body,light?c.fg:0xb1e9ff,active?36:20);
+   rounded(x,y+(raised?5:3),w,h,radius,light?0x22334b:0x020712,raised?85:55);
+   rounded(x,y,w,h,radius,edge);
+   rounded(x+1,y+1,w-2,h-2,radius-1,shine);
+   rounded(x+2,y+4,w-4,h-6,radius-2,body);
+   if(h>=65){
+     const auto top=mix(body,light?c.fg:0xb1e9ff,active?33:24);
+     const int gloss=std::min(22,h/5);
+     for(int row=0;row<gloss;++row){
+       const int inset=radius-std::min(row,radius/2);
+       rect(x+inset,y+4+row,w-2*inset,1,mix(top,body,255*row/gloss));
+     }
+   }
+ }
+ void backdrop(){
+   if(ambientTheme!=theme){
+     const auto& c=p();const bool light=pale(c.panel);
+     for(int y=0;y<45;++y)for(int x=0;x<80;++x){
+       const double u=x/79.,v=y/44.;
+       const auto glow=[](double x,double y){return std::max(0.0,1.0-x*x-y*y);};
+       const auto t=glow((u-.17)*2.1,(v-.18)*2.6);
+       const auto o=glow((u-.94)*2.8,(v-.42)*2.3);
+       const double wave=std::max(0.0,1.-8*std::abs(v-(.70-.17*std::sin(u*3.1+.4))));
+       const auto a=mix(c.bg,light?0x62caba:0x155060,static_cast<unsigned>(t*t*(light?48:160)));
+       const auto b=mix(a,light?0xaca4eb:0x48267b,static_cast<unsigned>(o*o*(light?38:123)));
+       ambient[static_cast<size_t>(y)*80+x]=pixel(mix(b,c.accent,static_cast<unsigned>(wave*wave*17)));
+     }
+     ambientTheme=theme;
+   }
+   for(int gy=0;gy<45;++gy){
+     const int y1=gy*pixels.h/45,y2=(gy+1)*pixels.h/45;
+     auto* row=buf+y1*stride;
+     for(int gx=0;gx<80;++gx)
+       std::fill(row+gx*pixels.w/80,row+(gx+1)*pixels.w/80,ambient[static_cast<size_t>(gy)*80+gx]);
+     for(int y=y1+1;y<y2;++y)std::copy_n(row,pixels.w,buf+y*stride);
+   }
+ }
  void strip(int x,int y,int w,int h,uint32_t left,uint32_t right){
    constexpr int segments=36;
    for(int i=0;i<segments;++i){
@@ -213,9 +268,7 @@ struct App {
    badgeX=d.x;badgeY=d.y;
  }
  void drawBadge(){
-   rounded(35,21,59,43,9,0x090c22);
-   rounded(34,18,59,43,9,0x5c71bb);
-   rounded(36,20,55,39,7,0x1b2b56);
+   glass(34,18,59,43,13,false,true);
    const int dx=static_cast<int>(std::lround(badgeX*4)),dy=static_cast<int>(std::lround(badgeY*4));
    const int x=54+dx,y=39+dy;
    rounded(x-13,y-5,26,10,3,0x061124);
@@ -233,19 +286,16 @@ struct App {
    text(x+inset,y+22,18,glyph,pale(k)?0x071429:0xffffff,w-inset-3,a);
  }
  void binding(int x,int y,int keyW,const string& button,const string& caption,int maxw,bool primary=false){
-   const auto field=mix(p().panel,primary?p().accent:p().line,primary?50:34);
-   rounded(x-6,y-5,maxw,41,13,field);
+   glass(x-6,y-5,maxw,41,15,primary);
    key(x,y,keyW,button,primary);
    text(x+keyW+9,y+22,21,caption,p().fg,maxw-keyW-18);
  }
  int pageSize() const{return grid?12:10;}
  void drawLibrary(){
-   const auto& c=p();rect(0,0,W,H,c.bg);
+   const auto& c=p();backdrop();
    const bool light=pale(c.panel);
    const uint32_t sea=light?0x005f7b:0x5fffe9, orchid=light?0x71319f:0xc989ff;
-   strip(0,0,W,120,mix(c.panel,orchid,32),mix(c.panel,sea,17));
-   strip(0,0,W,3,orchid,sea);
-   rect(0,120,W,2,mix(c.line,c.accent,80));
+   glass(22,9,1236,111,22,false,true);
    drawBadge();
    FT_Face brand=wordmarkFace?wordmarkFace:face;
    if(brand){
@@ -259,56 +309,59 @@ struct App {
      FT_Set_Transform(brand,nullptr,nullptr);
      strip(111,61,std::max(1,end-111),2,orchid,sea);
    }
-   rounded(319,27,118,28,10,mix(c.panel,orchid,49));
+   glass(319,24,118,33,12,false);
    text(336,47,15,"ENHANCED",c.fg,96);
-   text(455,48,17,"PLAYSTATION LIBRARY",c.dim,286);
+   text(455,48,16,"PLAYSTATION  /  "+std::to_string(pixels.h)+"p UI",c.dim,286);
    const char* tabs[]={"ALL GAMES","FAVOURITES","RECENT","NAS"};
    key(ns2ui::Zl.x,76,ns2ui::Zl.w,"ZL");
    for(int i=0;i<4;i++){
      const auto t=ns2ui::category(i);
-     rounded(t.x,75,t.w,33,11,i==category?mix(c.sel,c.accent,95):c.bg);
+     glass(t.x,75,t.w,33,12,i==category);
      if(i==category)rounded(t.x+8,102,t.w-16,3,1,c.accent);
      text(t.x+10,98,17,tabs[i],c.fg,t.w-20);
    }
    key(ns2ui::Zr.x,76,ns2ui::Zr.w,"ZR");
    const auto search=ns2ui::SearchBar;
-   rounded(search.x,ns2ui::searchTop,search.w,ns2ui::searchHeight,15,mix(c.line,c.accent,50));
-   rounded(search.x+2,ns2ui::searchTop+2,search.w-4,ns2ui::searchHeight-4,13,c.bg);
+   glass(search.x,ns2ui::searchTop,search.w,ns2ui::searchHeight,16,false,true);
    text(search.x+18,49,22,query.empty()?"Search your library":clean(query),c.fg,search.w-141);
    if(touchEnabled)text(search.end()-117,48,16,"Tap to search",c.dim,104);
    const int start=ns2ui::pageStart(selected,pageSize(),shown.size()),end=std::min(start+pageSize(),static_cast<int>(shown.size()));
    const int pages=std::max(1,(static_cast<int>(shown.size())+pageSize()-1)/pageSize());
    const auto pg=ns2ui::topRightCell(0),total=ns2ui::topRightCell(1),view=ns2ui::topRightCell(2);
-   for(auto cell:{view,pg,total})rounded(cell.x,74,cell.w,35,11,c.bg);
+   for(auto cell:{view,pg,total})glass(cell.x,74,cell.w,35,12,false);
    key(view.x+6,76,29,"+");
    text(view.x+45,98,18,grid?"Grid view":"List view",c.fg,view.w-49);
    text(pg.x+12,98,17,"Page "+std::to_string(start/pageSize()+1)+" / "+std::to_string(pages),c.dim,pg.w-24);
    text(total.x+12,98,17,std::to_string(shown.size())+" games",c.dim,total.w-24);
-   if(shown.empty())text(61,231,28,job!=Job::None?"Contacting your NAS...":"No PlayStation games in this view",c.fg);
+   if(shown.empty()){
+     glass(34,139,1209,214,24,false,true);
+     text(61,185,17,"PLAYSTATION LIBRARY",c.accent);
+     text(61,238,32,job!=Job::None?"Contacting your NAS...":"No PlayStation games in this view",c.fg);
+     text(61,279,20,job!=Job::None?"The game library will refresh when the scan finishes.":"Try another category or refresh your library.",c.dim);
+   }
    if(grid)for(int i=start;i<end;++i){
      int n=i-start,x=34+n%4*306,y=139+n/4*174;
-     rounded(x,y,291,163,12,i==selected?c.accent:c.line);
-     rounded(x+2,y+2,287,159,10,i==selected?mix(c.sel,c.accent,37):c.panel);coverBox(shown[i],x+95,y+9,101,120);
+     glass(x,y,291,163,17,i==selected,i==selected);
+     coverBox(shown[i],x+95,y+9,101,120);
      text(x+12,y+151,18,clean(stem(shown[i].name)),c.fg,264);
      if(shown[i].nas)text(x+236,y+28,13,"NAS",c.accent);
    } else if(!shown.empty()){
      for(int i=start;i<end;++i){const int y=141+(i-start)*50;
        const bool focus=i==selected;
-       rounded(35,y,802,45,11,focus?c.accent:mix(c.bg,c.panel,i%2?181:106));
-       if(focus)rounded(39,y+2,796,41,9,mix(c.sel,c.accent,61));
+       glass(35,y,802,45,13,focus);
        text(54,y+30,22,clean(stem(shown[i].name)),c.fg,682);
        rounded(744,y+10,67,25,8,focus?mix(c.panel,c.accent,39):c.panel);
        text(757,y+28,15,shown[i].nas?"NAS":"SD",c.fg);
      }
      // Position indicator only: keep touch gestures on the tested page path.
-     rect(842,141,10,492,c.line);
+     rounded(842,141,10,492,5,c.line);
      const auto bar=ns2ui::scrollbar(start/pageSize(),pages,492);
-     rect(842,141+bar.offset,10,bar.size,c.accent);
-     rect(858,141,384,491,c.panel);coverBox(shown[selected],930,165,240,340);
+     rounded(842,141+bar.offset,10,bar.size,5,c.accent);
+     glass(858,141,384,491,24,false,true);coverBox(shown[selected],930,165,240,340);
      text(877,546,20,clean(stem(shown[selected].name)),c.fg,345);
      text(877,587,16,shown[selected].nas?"Network library":"SD card library",c.dim,345);
    }
-   strip(0,663,W,57,mix(c.panel,orchid,26),mix(c.panel,sea,20));strip(0,663,W,2,orchid,sea);
+   glass(22,663,1236,55,18,false,true);
    binding(35,678,34,"A","Play",135,true);
    binding(178,678,34,"Y","Settings",167);
    binding(352,678,34,"X","Refresh",166);
@@ -318,46 +371,43 @@ struct App {
    binding(ns2ui::exitButtonX,678,34,"B","Exit",140);
    if(job==Job::Load){
      const auto at=transferAt.load(std::memory_order_relaxed),totalBytes=transferTotal.load(std::memory_order_relaxed);
-     rounded(230,583,820,70,12,c.panel);
+     glass(230,583,820,70,17,true,true);
      const string progress=totalBytes?std::to_string(static_cast<unsigned>(at*100/totalBytes))+"%":string("connecting");
      text(250,612,21,"Caching disc to SD: "+progress,c.fg,700);
      text(250,640,17,"B cancels. The NAS copy stays untouched.",c.dim,700);
    }
    if(mode==Mode::Library&&now()<noteUntil){
-     rect(32,603,608,49,c.bg);rect(32,603,4,49,c.accent);
+     glass(32,603,608,49,15,false,true);
      text(49,634,20,notice,c.fg,572);
    }
    if(mode==Mode::Library&&exitConfirm.pending(now())){
      const auto box=ns2ui::exitPrompt;
-     rounded(box.x,ns2ui::exitPromptTop,box.w,ns2ui::exitPromptHeight,12,c.accent);
-     rounded(box.x+2,ns2ui::exitPromptTop+2,box.w-4,ns2ui::exitPromptHeight-4,10,c.bg);
+     glass(box.x,ns2ui::exitPromptTop,box.w,ns2ui::exitPromptHeight,14,true,true);
      text(box.x+15,ns2ui::exitPromptTop+28,21,"Press B again to exit",c.fg,box.w-30);
      rect(ns2ui::exitButtonX+16,ns2ui::exitPromptTop+ns2ui::exitPromptHeight,3,7,c.accent);
    }
  }
  void drawMenu(bool paused){
    const auto& c=p();overlay(0,0,W,H,0x030610,165);
-   rounded(212,68,856,586,22,mix(c.bg,c.panel,150));
-   rounded(220,76,840,570,19,mix(c.line,c.accent,86));
-   rounded(222,78,836,566,17,c.bg);
-   strip(245,79,790,3,pale(c.bg)?0x65439d:0xc88bff,c.accent);
+   glass(218,76,844,571,26,false,true);
    text(259,131,34,paused?"Game paused":"Settings",c.fg);
    text(260,157,18,paused?clean(stem(playing.name)):"Customize NS2xPCSX and manage your library",c.dim,734);
+   static const char* resolutionLabels[]={"Standard (720p)","1440p docked","4K docked"};
    const vector<string> labels=paused?vector<string>{"Resume game","Game screen size","Top crop","Save state","Load state","Cheats","Reset game","Return to library"}:
-       vector<string>{"Theme","Game audio","Game screen size","Touch controls","Game filter","FPS counter","3D resolution","Refresh NAS library","Rescan cover art"};
+       vector<string>{"Theme","Game audio","Game screen size","Touch controls","Game filter","FPS counter","3D resolution","Docked library resolution","Refresh NAS library","Rescan cover art"};
    const vector<string> values=paused?vector<string>{"",ns2ui::screenNames[screenSize],ns2ui::topCropNames[topCrop],"","","","",""}:
-       vector<string>{c.name,sound?"On":"Off",ns2ui::screenNames[screenSize],touchEnabled?"On":"Off",bilinear?"2x Bilinear":"Nearest",showFps?"On":"Off",enhanced?"2x Enhanced":"Native","",""};
+       vector<string>{c.name,sound?"On":"Off",ns2ui::screenNames[screenSize],touchEnabled?"On":"Off",bilinear?"2x Bilinear":"Nearest",showFps?"On":"Off",enhanced?"2x Enhanced":"Native",resolutionLabels[libraryResolution],"",""};
    text(260,188,16,paused?"PLAY & SAVE":"DISPLAY & INPUT",c.accent);
-   const int split=paused?5:7;
-   text(260,paused?387:453,16,paused?"GAME SESSION":"LIBRARY",c.accent);
+   const int split=paused?5:8;
+   text(260,paused?387:486,16,paused?"GAME SESSION":"LIBRARY",c.accent);
    for(size_t i=0;i<labels.size();++i){
      int y=199+static_cast<int>(i)*33+(static_cast<int>(i)>=split?31:0);
-     rounded(260,y,760,30,10,menu==static_cast<int>(i)?mix(c.sel,c.accent,49):c.panel);
+     glass(260,y,760,30,12,menu==static_cast<int>(i));
      if(menu==static_cast<int>(i))rounded(264,y+5,4,20,2,c.accent);
      text(280,y+22,21,labels[i],c.fg,440);
      if(!values[i].empty())text(762,y+22,19,values[i],c.fg,246);
    }
-   if(now()<noteUntil)text(262,paused?557:552,18,notice,c.accent,718);
+   if(now()<noteUntil)text(262,paused?557:566,18,notice,c.accent,718);
    rect(260,569,760,1,c.line);
    binding(260,587,33,"A","Select",166,true);
    binding(450,587,66,"<  >","Change value",286);
@@ -365,9 +415,7 @@ struct App {
  }
  void drawCheats(){
    const auto& c=p();overlay(0,0,W,H,0x030610,165);
-   rounded(212,63,856,594,22,mix(c.line,c.accent,75));
-   rounded(215,66,850,588,19,c.bg);
-   strip(245,68,790,3,pale(c.bg)?0x65439d:0xc88bff,c.accent);
+   glass(212,63,856,594,26,false,true);
    text(260,124,34,"In-game cheats",c.fg);
    const string title=clean(stem(playing.name))+(cheatSerial.empty()?"":"  |  "+cheatSerial);
    text(260,155,18,title,c.dim,760);
@@ -379,7 +427,7 @@ struct App {
      for(int i=base;i<std::min(base+cheatPage,static_cast<int>(cheats.size()));++i){
        const int y=180+(i-base)*48;
        const auto& entry=cheats[i];
-       rounded(260,y,760,42,11,i==cheatCursor?mix(c.sel,c.accent,49):c.panel);
+       glass(260,y,760,42,14,i==cheatCursor);
        if(i==cheatCursor)rounded(265,y+6,4,30,2,c.accent);
        text(282,y+28,21,entry.label,c.fg,590);
        rounded(925,y+7,80,28,8,entry.active?mix(c.accent,c.panel,125):c.bg);
@@ -439,7 +487,7 @@ struct App {
    char label[32];
    if(fpsDisplay.fps()>0)snprintf(label,sizeof label,"FPS %.1f / %.1f",fpsDisplay.fps(),psx::fps());
    else snprintf(label,sizeof label,"FPS ... / %.1f",psx::fps());
-   rounded(1058,16,206,35,10,c.bg);
+   glass(1058,16,206,35,11,false,true);
    text(1071,40,19,label,c.fg,183);
  }
  void drawLaunchHint(){
@@ -709,7 +757,7 @@ struct App {
    }
    if(mode==Mode::Settings||mode==Mode::Pause){
      bool pause=mode==Mode::Pause;
-     const int count=pause?8:9;
+     const int count=pause?8:10;
      if(press&HidNpadButton_Up)menu=(menu+count-1)%count;
      if(press&HidNpadButton_Down)menu=(menu+1)%count;
      if(press&HidNpadButton_B || ((press&HidNpadButton_A)&&pause&&menu==0)){
@@ -733,6 +781,13 @@ struct App {
        saveUi();
        return;
      }
+     if(!pause&&menu==7&&(press&(HidNpadButton_A|HidNpadButton_Left|HidNpadButton_Right))){
+       libraryResolution=(libraryResolution+((press&HidNpadButton_Left)?2:1))%3;
+       resolutionRejected=false;lastUiFrame=0;
+       if(libraryResolution&&appletGetOperationMode()!=AppletOperationMode_Console)
+         say("Higher UI resolution applies in docked mode only");
+       return;
+     }
      if(press&HidNpadButton_A){
        if(pause){
          if(menu==3||menu==4){
@@ -748,8 +803,8 @@ struct App {
          if(menu==0)theme=(theme+1)%std::size(themes);
          if(menu==1)sound=!sound;
          if(menu==3){touchEnabled=!touchEnabled;touchGate.suspend();pendingTouch.clear();}
-         if(menu==7)refreshNas();
-         if(menu==8){art.clear();say("Cover cache refreshed");}
+         if(menu==8)refreshNas();
+         if(menu==9){art.clear();say("Cover cache refreshed");}
        }
      }
      return;
@@ -851,6 +906,25 @@ struct App {
    for(const auto& f:favorites)put(f,"F ");for(const auto& r:recent)put(r,"R ");
    writeSafe(home+"/enhanced-ui.txt",out.data(),out.size());
  }
+ bool openFramebuffer(ns2ui::UiPixels next){
+   if(fbUp){framebufferClose(&fb);fbUp=false;}
+   fb=Framebuffer{};
+   if(R_FAILED(framebufferCreate(&fb,nwindowGetDefault(),next.w,next.h,PIXEL_FORMAT_RGBA_8888,2)))return false;
+   fbUp=true;
+   if(R_FAILED(framebufferMakeLinear(&fb))){framebufferClose(&fb);fbUp=false;return false;}
+   pixels=next;lastUiFrame=0;return true;
+ }
+ bool syncFramebuffer(){
+   const bool docked=appletGetOperationMode()==AppletOperationMode_Console;
+   auto want=ns2ui::libraryPixels(libraryResolution,docked,core||job==Job::Load,resolutionRejected);
+   if(want.w==pixels.w&&want.h==pixels.h&&fbUp)return true;
+   if(openFramebuffer(want))return true;
+   if(want.standard())return false;
+   resolutionRejected=true;
+   mark("requested high-resolution library framebuffer failed; retrying standard");
+   say("Display mode unavailable; using standard resolution");
+   return openFramebuffer({W,H});
+ }
  int run(){
    fsUp=R_SUCCEEDED(romfsInit());if(!fsUp)return 1;
    mkdir("sdmc:/switch",0777);mkdir(home.c_str(),0777);mkdir(saves.c_str(),0777);mkdir(coverdir.c_str(),0777);mkdir(biosdir.c_str(),0777);mkdir(cacheDir.c_str(),0777);
@@ -859,9 +933,7 @@ struct App {
      mark("font unavailable");return 2;
    }
    if(FT_New_Face(ft,"romfs:/Roboto-Bold.ttf",0,&wordmarkFace))wordmarkFace=nullptr;
-   if(R_FAILED(framebufferCreate(&fb,nwindowGetDefault(),W,H,PIXEL_FORMAT_RGBA_8888,2))){mark("framebuffer create failed");return 3;}
-   fbUp=true;
-   if(R_FAILED(framebufferMakeLinear(&fb))){mark("linear framebuffer failed");return 4;}
+   if(!openFramebuffer({W,H})){mark("framebuffer create failed");return 3;}
    padConfigureInput(1,HidNpadStyleSet_NpadStandard);padInitializeDefault(&pad);hidInitializeTouchScreen();
    restore();scan();padUpdate(&pad);
    while(appletMainLoop()&&!quit){
@@ -869,7 +941,20 @@ struct App {
      const u64 pressed=padGetButtonsDown(&pad),held=padGetButtons(&pad);
      if(!core)sampleBadge(held);
      input(pressed,held);readTouch(pressed);
-     u32 pitch=0;buf=static_cast<uint32_t*>(framebufferBegin(&fb,&pitch));if(!buf)break;stride=pitch/4;
+     if(!syncFramebuffer()){mark("framebuffer resize failed");return 4;}
+     const u64 stamp=now();
+     if(!pixels.standard()&&lastUiFrame&&stamp-lastUiFrame<1000000000ULL/ns2ui::refreshHz(pixels)){
+       svcSleepThread(3000000);continue;
+     }
+     lastUiFrame=stamp;
+     u32 pitch=0;buf=static_cast<uint32_t*>(framebufferBegin(&fb,&pitch));
+     if(!buf&&!pixels.standard()){
+       resolutionRejected=true;mark("high-resolution framebuffer did not produce a buffer; retrying standard");
+       say("Display mode unavailable; using standard resolution");
+       if(!openFramebuffer({W,H}))return 4;
+       buf=static_cast<uint32_t*>(framebufferBegin(&fb,&pitch));
+     }
+     if(!buf)break;stride=pitch/4;
      if(core){
        const auto& image=psx::picture();
        if(image.w&&image.h){

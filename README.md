@@ -78,3 +78,7 @@ The build produces `dist/NS2xPCSX.nro`. It uses the PCSX ReARMed interpreter, no
 - **[libsmb2](https://github.com/sahlberg/libsmb2)**, **[stb](https://github.com/nothings/stb)**, and **Roboto**: NAS access, cover decoding, and the interface font. The launcher wordmark uses **Open Sans** outlines. Thanks to **[Rodpad / SW2NES](https://github.com/Rodpad/SW2NES)** for the Roboto asset source used by the build.
 
 See [LICENSE](LICENSE) and the bundled third-party notices.
+
+## Glass interface test build
+
+The v0.1.4 test build restyles the gallery, search, settings, pause and cheat menus. Open **Y → Settings → Docked library resolution** to choose **Standard (720p)**, **1440p docked**, or **4K docked** for the current session. Higher resolutions are for the library and its settings only; gameplay and the existing scaling controls are unchanged. The high-resolution renderer returns to Standard when unavailable. Native compilation and offscreen rendering passed; real docked operation and performance remain unverified.
