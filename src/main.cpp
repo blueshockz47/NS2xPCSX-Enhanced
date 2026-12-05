@@ -495,7 +495,9 @@ struct App {
    const auto& c=p();overlay(0,0,W,H,0x030610,165);
    glass(218,76,844,571,26,false,true);
    text(259,131,34,paused?"Game paused":"Settings",c.fg,750,255,wordmarkFace);
-   text(260,157,18,paused?clean(stem(playing.name)):"Customize NS2xPCSX and manage your library",c.dim,734);
+   const bool hasNotice=now()<noteUntil;
+   text(260,157,18,paused?clean(stem(playing.name)):hasNotice?notice:"Customize NS2xPCSX and manage your library",
+        !paused&&hasNotice?c.accent:c.dim,734);
    static const char* resolutionLabels[]={"Standard (720p)","1440p docked","4K docked"};
    const vector<string> labels=paused?vector<string>{"Resume game","Game screen size","Top crop","Save state","Load state","Cheats","Reset game","Return to library"}:
        vector<string>{"Theme","Game audio","Game screen size","Touch controls","Game filter","FPS counter","3D resolution","Docked library resolution","Refresh NAS library","Rescan cover art","Pair two Joy-Con"};
@@ -511,7 +513,7 @@ struct App {
      text(280,y+22,21,labels[i],c.fg,440);
      if(!values[i].empty())text(762,y+22,19,values[i],c.fg,246);
    }
-   if(now()<noteUntil)text(262,paused?557:566,18,notice,c.accent,718);
+   if(paused&&hasNotice)text(262,557,18,notice,c.accent,718);
    rect(260,569,760,1,c.line);
    binding(260,587,33,"A","Select",166,true);
    binding(450,587,66,"<  >","Change value",286);
