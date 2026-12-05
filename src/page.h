@@ -8,19 +8,6 @@ inline int move(int selected,int delta,int count) {
 inline int pageStart(int selected,int perPage,int count) {
  return move(selected,0,count)/perPage*perPage;
 }
-inline int rowAt(int selected,bool grid,int count,int x,int y) {
- int offset=-1;
- if(grid&&x>=34&&x<1243&&y>=139&&y<661){
-   const int dx=x-34,dy=y-139;
-   if(dx%306<291&&dy%174<163)offset=dy/174*4+dx/306;
- } else if(!grid&&x>=35&&x<837&&y>=141&&y<641) {
-   const int dy=y-141;if(dy%50<45)offset=dy/50;
- }
- const int size=grid?12:10;
- if(offset<0||offset>=size)return -1;
- const int row=pageStart(selected,size,count)+offset;
- return row<count?row:-1;
-}
 struct Scrollbar { int offset, size; };
 inline Scrollbar scrollbar(int page,int pages,int track) {
  if(track<=0||pages<=0)return {0,0};

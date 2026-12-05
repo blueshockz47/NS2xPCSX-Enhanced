@@ -7,7 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -DNS2PSX_PARSE_ONLY -Isrc tests/smb_test.cpp src/psx_smb.cpp -o "$tmp/smb"
 "$tmp/smb"
 bash tools/cheat_data.sh "$tmp"
-for suite in cheats video glass audio joycon xmb; do
+for suite in cheats video glass audio joycon xmb search_touch; do
   "${CXX:-c++}" -std=c++17 -O2 -Wall -Wextra -Werror -Isrc "tests/${suite}_test.cpp" -o "$tmp/$suite"
 done
 "$tmp/cheats" "$tmp/psx-cheats.tsv"
@@ -16,6 +16,7 @@ done
 "$tmp/audio"
 "$tmp/joycon"
 "$tmp/xmb"
+"$tmp/search_touch"
 bash tools/core.sh host
 if [[ ! -f .work/libsmb2/include/smb2/libsmb2.h ]]; then
   mkdir -p .work/libsmb2

@@ -3,7 +3,7 @@
 #include <array>
 namespace ns2ui {
 enum class Setting { Theme, WaveMotion, Resolution, Screen, Fps, Audio, Filter,
-                     ThreeD, Touch, Pair, RefreshNas, RescanCovers, None };
+                     ThreeD, Pair, RefreshNas, RescanCovers, None };
 struct SettingsTab {
  const char* title;
  const char* description;
@@ -15,8 +15,8 @@ inline constexpr std::array<SettingsTab,4> settingsTabs{{
   {Setting::Theme,Setting::WaveMotion,Setting::Resolution,Setting::Screen,Setting::Fps},5},
  {"Playback","Adjust game sound, filtering and 3D rendering.",
   {Setting::Audio,Setting::Filter,Setting::ThreeD,Setting::None,Setting::None},3},
- {"Controls","Set up touch and local two-player controllers.",
-  {Setting::Touch,Setting::Pair,Setting::None,Setting::None,Setting::None},2},
+ {"Controls","Pair one sideways Joy-Con per player for local two-player games.",
+  {Setting::Pair,Setting::None,Setting::None,Setting::None,Setting::None},1},
  {"Library","Refresh games from your NAS or reload cover art.",
   {Setting::RefreshNas,Setting::RescanCovers,Setting::None,Setting::None,Setting::None},2}
 }};

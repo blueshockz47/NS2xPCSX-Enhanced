@@ -4,7 +4,6 @@ namespace ns2ui {
 struct Span { int x,w; constexpr int end() const { return x+w; } };
 inline constexpr Span Zl{34,39}, Zr{720,39}, TopRight{780,460}, SearchBar{680,560};
 inline constexpr int searchTop=17,searchHeight=49;
-inline constexpr int searchTouchId=4096; // Above the maximum library row index.
 inline constexpr bool hitSearch(int x,int y){
  return x>=SearchBar.x&&x<SearchBar.end()&&y>=searchTop&&y<searchTop+searchHeight;
 }

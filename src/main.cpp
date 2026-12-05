@@ -123,7 +123,7 @@ struct App {
  AudioOutBuffer audioBuffer[ns2ui::audioBuffers]{}; bool busy[ns2ui::audioBuffers]{};
  ns2ui::AudioStream audioStream;
  unsigned audioStarves=0,audioSubmitErrors=0;
- ns2ui::TouchGate touchGate; bool touchEnabled=true, pendingSearch=false; string pendingTouch;
+ ns2ui::SearchTouch searchTouch; bool pendingSearch=false;
  ns2ui::DpadMotion badgeMotion; ns2ui::PageRepeat pageRepeat; ns2ui::ExitConfirm exitConfirm; float badgeX=0,badgeY=0; u64 badgeTick=0;
  int screenSize=1;
  ns2ui::ScalePlan gameScale;
@@ -343,7 +343,7 @@ struct App {
    return pressed;
  }
  void pairControllers(){
-   exitConfirm.reset();touchGate.suspend();pendingSearch=false;pendingTouch.clear();
+   exitConfirm.reset();searchTouch.suspend();pendingSearch=false;
    const Result hold=hidSetNpadJoyHoldType(HidNpadJoyHoldType_Horizontal);
    HidLaControllerSupportArg arg{};
    hidLaCreateControllerSupportArg(&arg);
@@ -460,7 +460,7 @@ struct App {
    const auto search=ns2ui::SearchBar;
    navTile(search.x,ns2ui::searchTop,search.w,ns2ui::searchHeight);
    text(search.x+18,49,22,query.empty()?"Search your library":clean(query),c.fg,search.w-141,255,wordmarkFace);
-   if(touchEnabled)text(search.end()-117,48,16,"Tap to search",c.dim,104);
+   text(search.end()-117,48,16,"Tap to search",c.dim,104);
    const int start=ns2ui::pageStart(selected,pageSize(),shown.size()),end=std::min(start+pageSize(),static_cast<int>(shown.size()));
    const int pages=std::max(1,(static_cast<int>(shown.size())+pageSize()-1)/pageSize());
    const auto pg=ns2ui::topRightCell(0),total=ns2ui::topRightCell(1),view=ns2ui::topRightCell(2);
@@ -489,7 +489,7 @@ struct App {
        rounded(744,y+10,67,25,8,focus?mix(c.panel,c.accent,39):c.panel);
        text(757,y+28,15,shown[i].nas?"NAS":"SD",c.fg);
      }
-     // Position indicator only: keep touch gestures on the tested page path.
+     // Position indicator only; navigation is controller-operated.
      rounded(842,141,10,492,5,c.line);
      const auto bar=ns2ui::scrollbar(start/pageSize(),pages,492);
      rounded(842,141+bar.offset,10,bar.size,5,c.accent);
@@ -530,7 +530,7 @@ struct App {
      case S::Resolution:return "Docked library resolution";case S::Screen:return "Game screen size";
      case S::Fps:return "FPS counter";case S::Audio:return "Game audio";
      case S::Filter:return "Game filter";case S::ThreeD:return "3D resolution";
-     case S::Touch:return "Touch controls";case S::Pair:return "Pair two Joy-Con";
+     case S::Pair:return "Pair two Joy-Con";
      case S::RefreshNas:return "Refresh NAS library";case S::RescanCovers:return "Rescan cover art";
      default:return "";
    }
@@ -543,7 +543,7 @@ struct App {
      case S::Resolution:return resolutionLabels[libraryResolution];case S::Screen:return ns2ui::screenNames[screenSize];
      case S::Fps:return showFps?"On":"Off";case S::Audio:return sound?"On":"Off";
      case S::Filter:return bilinear?"2x Bilinear":"Nearest";case S::ThreeD:return enhanced?"2x Enhanced":"Native";
-     case S::Touch:return touchEnabled?"On":"Off";case S::Pair:return "Open pairing";
+     case S::Pair:return "Open pairing";
      case S::RefreshNas:return "Refresh";case S::RescanCovers:return "Rescan";
      default:return "";
    }
@@ -770,11 +770,11 @@ struct App {
    }
    return good;
  }
- void choose(bool fromTouch=false){
+ void choose(){
    if(shown.empty()||job!=Job::None)return;
    Game g=shown[selected]; mark(g.nas?"launch: SMB":"launch: SD",true);
-   mark(fromTouch?"input: touch release":"input: controller");
-   touchGate.suspend();pendingTouch.clear();
+   mark("input: controller");
+   searchTouch.suspend();pendingSearch=false;
    if(g.nas){
      if(!hasBios()){say("Add your PS1 BIOS to the app's bios folder");mark("BIOS file missing");return;}
      if(cachedId!=g.id)dropCache();
@@ -984,7 +984,6 @@ struct App {
        case S::ThreeD:
          enhanced=!enhanced;
          say(enhanced?"2x 3D rendering will apply at next game launch":"Native 3D rendering selected");break;
-       case S::Touch:touchEnabled=!touchEnabled;touchGate.suspend();pendingTouch.clear();break;
        case S::Pair:if(confirm)pairControllers();return;
        case S::RefreshNas:if(confirm)refreshNas();return;
        case S::RescanCovers:if(confirm){art.clear();say("Cover cache refreshed");}return;
@@ -1044,7 +1043,7 @@ struct App {
  }
  void openSearch(){
    exitConfirm.reset();
-   touchGate.suspend();pendingSearch=false;pendingTouch.clear();
+   searchTouch.suspend();pendingSearch=false;
    SwkbdConfig keyboard;
    if(R_FAILED(swkbdCreate(&keyboard,0))){say("Could not open the system keyboard");return;}
    swkbdConfigMakePresetDefault(&keyboard);
@@ -1058,52 +1057,29 @@ struct App {
    sampleControllers(true);
    if(R_SUCCEEDED(result)){query=value;selected=0;rebuild();}
  }
- void readTouch(u64 pressed) {
-   if(!touchEnabled || mode!=Mode::Library || job!=Job::None || pressed){
-     touchGate.suspend();pendingSearch=false;pendingTouch.clear();return;
+ void readSearchTouch(u64 controllerButtons){
+   if(quit||mode!=Mode::Library||job!=Job::None||controllerButtons){
+     searchTouch.suspend();pendingSearch=false;return;
    }
    HidTouchScreenState state{};
-   if(hidGetTouchScreenStates(&state,1)==0)return;
-   if(state.count)exitConfirm.reset();
-   int x=0,y=0,row=-1;
-   if(state.count==1){
-     x=std::clamp(static_cast<int>(state.touches[0].x),0,W-1);
-     y=std::clamp(static_cast<int>(state.touches[0].y),0,H-1);
-     row=ns2ui::hitSearch(x,y)?ns2ui::searchTouchId:ns2ui::rowAt(selected,grid,shown.size(),x,y);
+   if(hidGetTouchScreenStates(&state,1)==0){
+     searchTouch.suspend();pendingSearch=false;return;
    }
-   // The previous frame only queued the game. Do not start the emulator inside
-   // touch hit-testing or with an active/multi-touch sample.
    if(pendingSearch){
      pendingSearch=false;
      if(!state.count){openSearch();return;}
+     searchTouch.suspend();return;
    }
-   if(!pendingTouch.empty()){
-     auto next=std::move(pendingTouch);pendingTouch.clear();
-     if(!state.count&&!shown.empty()&&shown[selected].id==next){choose(true);return;}
-   }
-   auto event=touchGate.sample(state.count,x,y,row,now());
-   if(event.action==ns2ui::TouchAction::PageNext||event.action==ns2ui::TouchAction::PagePrevious){
-     const int step=event.action==ns2ui::TouchAction::PageNext?pageSize():-pageSize();
-     selected=ns2ui::move(selected,step,shown.size());
-     const string msg=string("touch swipe; ")+(grid?"grid":"list")+"; games="+std::to_string(shown.size())+"; selection="+std::to_string(selected)+"\n";
-     writeSafe(home+"/navigation.log",msg.data(),msg.size());return;
-   }
-   if(event.row==ns2ui::searchTouchId){
-     if(event.action==ns2ui::TouchAction::Select||event.action==ns2ui::TouchAction::Launch){
-       pendingSearch=true;touchGate.suspend();
-     }
-     return;
-   }
-   if(event.row>=0&&event.row<static_cast<int>(shown.size())){
-     selected=event.row;
-     if(event.action==ns2ui::TouchAction::Launch)pendingTouch=shown[selected].id;
-   }
+   const bool single=state.count==1;
+   if(searchTouch.sample(state.count,single?state.touches[0].finger_id:0,
+       single?static_cast<int>(state.touches[0].x):0,single?static_cast<int>(state.touches[0].y):0,now()))
+     pendingSearch=true;
  }
  void restore(){
    std::ifstream f(home+"/enhanced-ui.txt");string line;
    if(std::getline(f,line)){
      const auto c=ns2ui::UiConfig::parse(line,std::size(themes));
-     grid=c.grid;sound=c.sound;theme=c.theme;touchEnabled=c.touch;screenSize=c.screen;
+     grid=c.grid;sound=c.sound;theme=c.theme;screenSize=c.screen;
      bilinear=c.bilinear;showFps=c.fps;topCrop=c.topCrop;enhanced=c.enhanced;waveMotion=c.waveMotion;
    }
    int total=0;while(total++<256&&std::getline(f,line)){
@@ -1113,7 +1089,7 @@ struct App {
    }
  }
  void saveUi(){
-   string out=ns2ui::UiConfig{grid,sound,touchEnabled,bilinear,showFps,theme,screenSize,topCrop,enhanced,waveMotion}.line()+"\n";
+   string out=ns2ui::UiConfig{grid,sound,bilinear,showFps,theme,screenSize,topCrop,enhanced,waveMotion}.line()+"\n";
    auto put=[&](const string& id,const char* prefix){if(id.find('\n')==string::npos&&out.size()<65536)out+=prefix+id+"\n";};
    for(const auto& f:favorites)put(f,"F ");for(const auto& r:recent)put(r,"R ");
    writeSafe(home+"/enhanced-ui.txt",out.data(),out.size());
@@ -1153,7 +1129,7 @@ struct App {
    while(appletMainLoop()&&!quit){
      poll();const u64 pressed=sampleControllers(),held=previousUi;
      if(!core)sampleBadge(held);
-     input(pressed,held);readTouch(pressed);
+     input(pressed,held);readSearchTouch(pressed|held);
      if(!syncFramebuffer()){mark("framebuffer resize failed");return 4;}
      const u64 stamp=now();
      if(!pixels.standard()&&lastUiFrame&&stamp-lastUiFrame<1000000000ULL/ns2ui::refreshHz(pixels)){

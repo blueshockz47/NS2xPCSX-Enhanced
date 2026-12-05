@@ -47,7 +47,7 @@ int main(){
  for(int i=0;i<=40;++i)fps.frame(2000000000ULL+i*25000000ULL);
  assert(std::abs(fps.fps()-40)<0.001);
  auto old=ns2ui::UiConfig::parse("10412",9);
- assert(old.grid&&!old.sound&&old.theme==4&&old.touch&&old.screen==2&&!old.bilinear&&!old.fps);
+ assert(old.grid&&!old.sound&&old.theme==4&&old.screen==2&&!old.bilinear&&!old.fps);
  old.bilinear=old.fps=true;
  auto restored=ns2ui::UiConfig::parse(old.line(),9);
  assert(restored.bilinear&&restored.fps&&restored.waveMotion&&restored.line()=="1041211001");
