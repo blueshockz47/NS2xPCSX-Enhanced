@@ -50,13 +50,13 @@ int main(){
  assert(old.grid&&!old.sound&&old.theme==4&&old.touch&&old.screen==2&&!old.bilinear&&!old.fps);
  old.bilinear=old.fps=true;
  auto restored=ns2ui::UiConfig::parse(old.line(),9);
- assert(restored.bilinear&&restored.fps&&restored.line()=="104121100");
+ assert(restored.bilinear&&restored.fps&&restored.waveMotion&&restored.line()=="1041211001");
  assert(ns2ui::UiConfig::parse("",9).theme==1);
  auto legacy=ns2ui::UiConfig::parse("1041211",9);
  assert(legacy.bilinear&&legacy.fps&&!legacy.enhanced&&legacy.topCrop==0);
  legacy.topCrop=2;legacy.enhanced=true;
  auto current=ns2ui::UiConfig::parse(legacy.line(),9);
- assert(current.topCrop==2&&current.enhanced&&current.line()=="104121121");
+ assert(current.topCrop==2&&current.enhanced&&current.waveMotion&&current.line()=="1041211211");
  assert(ns2ui::topCropRows(0,240)==0&&ns2ui::topCropRows(1,240)==4);
  assert(ns2ui::topCropRows(2,240)==12&&ns2ui::topCropRows(3,240)==19);
  assert(ns2ui::topCropRows(2,480)==24&&ns2ui::topCropRows(4,240)==0);

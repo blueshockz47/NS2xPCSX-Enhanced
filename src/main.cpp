@@ -15,6 +15,8 @@
 #include "dpad_motion.h"
 #include "pad_mark.h"
 #include "psx_joycon.h"
+#include "psx_settings_tabs.h"
+#include "psx_xmb.h"
 #include "header_layout.h"
 #include "page_repeat.h"
 #include "exit_confirm.h"
@@ -95,7 +97,8 @@ struct Cover {string name; vector<uint32_t> px; int w=0,h=0;};
 struct App {
  Framebuffer fb{}; bool fbUp=false, fsUp=false, socketUp=false;
  ns2ui::UiPixels pixels{W,H}; int libraryResolution=0;
- bool resolutionRejected=false; u64 lastUiFrame=0;
+ bool resolutionRejected=false,waveMotion=true; u64 lastUiFrame=0;
+ int settingsTab=0;
  std::array<uint32_t,80*45> ambient{}; int ambientTheme=-1;
  FT_Library ft=nullptr; FT_Face face=nullptr,wordmarkFace=nullptr; PadState pads[2]{};
  jc::Side side[2]{}; jc::Buttons controls[2]{};
@@ -268,10 +271,9 @@ struct App {
        const auto glow=[](double x,double y){return std::max(0.0,1.0-x*x-y*y);};
        const auto t=glow((u-.17)*2.1,(v-.18)*2.6);
        const auto o=glow((u-.94)*2.8,(v-.42)*2.3);
-       const double wave=std::max(0.0,1.-8*std::abs(v-(.70-.17*std::sin(u*3.1+.4))));
        const auto a=mix(c.bg,light?0x62caba:0x155060,static_cast<unsigned>(t*t*(light?48:160)));
        const auto b=mix(a,light?0xaca4eb:0x48267b,static_cast<unsigned>(o*o*(light?38:123)));
-       ambient[static_cast<size_t>(y)*80+x]=pixel(mix(b,c.accent,static_cast<unsigned>(wave*wave*17)));
+       ambient[static_cast<size_t>(y)*80+x]=pixel(b);
      }
      ambientTheme=theme;
    }
@@ -281,6 +283,36 @@ struct App {
      for(int gx=0;gx<80;++gx)
        std::fill(row+gx*pixels.w/80,row+(gx+1)*pixels.w/80,ambient[static_cast<size_t>(gy)*80+gx]);
      for(int y=y1+1;y<y2;++y)std::copy_n(row,pixels.w,buf+y*stride);
+   }
+ }
+ void drawWaves(){
+   namespace wave=ns2ui::xmb;
+   const auto& c=p();const bool light=pale(c.panel);
+   const auto profile=wave::profile(now(),waveMotion);
+   const float scale=float(pixels.h)/H;
+   // Work only along four narrow ribbons, not across the whole framebuffer.
+   // Core lines have physical-pixel coverage even in 1440p and 2160p mode.
+   const auto blue=mix(c.accent,light?0x4470a8:0x86b9ff,117);
+   const auto violet=mix(c.accent,light?0x6a4896:0xb89cfe,188);
+   const auto teal=mix(c.accent,light?0x287a92:0x6affeb,114);
+   const std::array<uint32_t,wave::layers> colors{violet,blue,teal,blue};
+   constexpr unsigned strength[wave::layers]={57,72,93,61};
+   for(int xx=0;xx<pixels.w;++xx){
+     const float u=(xx+.5f)/pixels.w;
+     for(int l=0;l<wave::layers;++l){
+       const auto b=wave::sample(profile,l,u);
+       const float center=b.center*scale, width=b.width*scale;
+       const float lineWidth=(l==2?1.18f:.86f)*scale;
+       const unsigned alpha=unsigned(strength[l]*b.weight*(light?.69f:1.f));
+       const int y0=std::max(0,int(center-width)),y1=std::min(pixels.h,int(center+width)+1);
+       for(int yy=y0;yy<y1;++yy){
+         const float d=std::abs(yy+.5f-center);
+         const float falloff=std::max(0.f,1.f-d/width);
+         const float line=std::clamp(lineWidth+.5f-d,0.f,1.f);
+         const auto a=unsigned(alpha*(.62f*falloff*falloff+.38f*line));
+         if(a){auto& dst=buf[yy*stride+xx];dst=blend(dst,colors[l],a);}
+       }
+     }
    }
  }
  void strip(int x,int y,int w,int h,uint32_t left,uint32_t right){
@@ -405,7 +437,7 @@ struct App {
  }
  int pageSize() const{return grid?12:10;}
  void drawLibrary(){
-   const auto& c=p();backdrop();
+   const auto& c=p();backdrop();drawWaves();
    const bool light=pale(c.panel);
    const uint32_t sea=light?0x005f7b:0x5fffe9, orchid=light?0x71319f:0xc989ff;
    glass(22,9,1236,111,18,false,true);
@@ -491,29 +523,67 @@ struct App {
      rect(ns2ui::exitButtonX+16,ns2ui::exitPromptTop+ns2ui::exitPromptHeight,3,7,c.accent);
    }
  }
+ static const char* settingLabel(ns2ui::Setting row){
+   using S=ns2ui::Setting;
+   switch(row){
+     case S::Theme:return "Theme";case S::WaveMotion:return "XMB wave motion";
+     case S::Resolution:return "Docked library resolution";case S::Screen:return "Game screen size";
+     case S::Fps:return "FPS counter";case S::Audio:return "Game audio";
+     case S::Filter:return "Game filter";case S::ThreeD:return "3D resolution";
+     case S::Touch:return "Touch controls";case S::Pair:return "Pair two Joy-Con";
+     case S::RefreshNas:return "Refresh NAS library";case S::RescanCovers:return "Rescan cover art";
+     default:return "";
+   }
+ }
+ const char* settingValue(ns2ui::Setting row) const {
+   using S=ns2ui::Setting;
+   static const char* resolutionLabels[]={"Standard (720p)","1440p docked","4K docked"};
+   switch(row){
+     case S::Theme:return p().name;case S::WaveMotion:return waveMotion?"Animated":"Still";
+     case S::Resolution:return resolutionLabels[libraryResolution];case S::Screen:return ns2ui::screenNames[screenSize];
+     case S::Fps:return showFps?"On":"Off";case S::Audio:return sound?"On":"Off";
+     case S::Filter:return bilinear?"2x Bilinear":"Nearest";case S::ThreeD:return enhanced?"2x Enhanced":"Native";
+     case S::Touch:return touchEnabled?"On":"Off";case S::Pair:return "Open pairing";
+     case S::RefreshNas:return "Refresh";case S::RescanCovers:return "Rescan";
+     default:return "";
+   }
+ }
  void drawMenu(bool paused){
    const auto& c=p();overlay(0,0,W,H,0x030610,165);
    glass(218,76,844,571,26,false,true);
    text(259,131,34,paused?"Game paused":"Settings",c.fg,750,255,wordmarkFace);
    const bool hasNotice=now()<noteUntil;
-   text(260,157,18,paused?clean(stem(playing.name)):hasNotice?notice:"Customize NS2xPCSX and manage your library",
-        !paused&&hasNotice?c.accent:c.dim,734);
-   static const char* resolutionLabels[]={"Standard (720p)","1440p docked","4K docked"};
-   const vector<string> labels=paused?vector<string>{"Resume game","Game screen size","Top crop","Save state","Load state","Cheats","Reset game","Return to library"}:
-       vector<string>{"Theme","Game audio","Game screen size","Touch controls","Game filter","FPS counter","3D resolution","Docked library resolution","Refresh NAS library","Rescan cover art","Pair two Joy-Con"};
-   const vector<string> values=paused?vector<string>{"",ns2ui::screenNames[screenSize],ns2ui::topCropNames[topCrop],"","","","",""}:
-       vector<string>{c.name,sound?"On":"Off",ns2ui::screenNames[screenSize],touchEnabled?"On":"Off",bilinear?"2x Bilinear":"Nearest",showFps?"On":"Off",enhanced?"2x Enhanced":"Native",resolutionLabels[libraryResolution],"","","Open controller pairing"};
-   text(260,188,16,paused?"PLAY & SAVE":"DISPLAY & INPUT",c.accent);
-   const int split=paused?5:8;
-   text(260,paused?387:462,16,paused?"GAME SESSION":"LIBRARY",c.accent);
-   for(size_t i=0;i<labels.size();++i){
-     int y=(paused?199:196)+static_cast<int>(i)*(paused?33:31)+(static_cast<int>(i)>=split?(paused?31:28):0);
-     glass(260,y,760,30,12,menu==static_cast<int>(i));
-     if(menu==static_cast<int>(i))rounded(264,y+5,4,20,2,c.accent);
-     text(280,y+22,21,labels[i],c.fg,440);
-     if(!values[i].empty())text(762,y+22,19,values[i],c.fg,246);
+   if(!paused){
+     const auto& tab=ns2ui::settingsTabs[settingsTab];
+     text(260,157,18,hasNotice?notice:tab.description,hasNotice?c.accent:c.dim,734);
+     key(260,179,35,"L");key(985,179,35,"R");
+     for(int i=0;i<int(ns2ui::settingsTabs.size());++i){
+       const int x=307+i*170;
+       navTile(x,177,158,35,settingsTab==i);
+       if(settingsTab==i)rect(x+15,207,128,2,c.accent);
+       centeredLabel(x,201,158,19,ns2ui::settingsTabs[i].title,c.fg);
+     }
+     for(int i=0;i<tab.count;++i){
+       const int y=239+i*54;const auto row=tab.rows[i];
+       navTile(260,y,760,43,menu==i);
+       text(282,y+29,22,settingLabel(row),c.fg,457,255,menu==i?wordmarkFace:face);
+       text(757,y+29,20,settingValue(row),c.fg,245,255,wordmarkFace);
+     }
+   }else{
+     text(260,157,18,clean(stem(playing.name)),c.dim,734);
+     const char* labels[]={"Resume game","Game screen size","Top crop","Save state","Load state","Cheats","Reset game","Return to library"};
+     const char* values[]={"",ns2ui::screenNames[screenSize],ns2ui::topCropNames[topCrop],"","","","",""};
+     text(260,188,16,"PLAY & SAVE",c.accent);
+     text(260,387,16,"GAME SESSION",c.accent);
+     for(int i=0;i<8;++i){
+       const int y=199+i*33+(i>=5?31:0);
+       navTile(260,y,760,30,menu==i);
+       if(menu==i)rounded(265,y+6,3,18,1,c.accent);
+       text(280,y+22,21,labels[i],c.fg,440,255,menu==i?wordmarkFace:face);
+       if(*values[i])text(762,y+22,19,values[i],c.fg,246);
+     }
+     if(hasNotice)text(262,557,18,notice,c.accent,718);
    }
-   if(paused&&hasNotice)text(262,557,18,notice,c.accent,718);
    rect(260,569,760,1,c.line);
    binding(260,587,33,"A","Select",166,true);
    binding(450,587,66,"<  >","Change value",286);
@@ -887,65 +957,74 @@ struct App {
      }
      return;
    }
-   if(mode==Mode::Settings||mode==Mode::Pause){
-     bool pause=mode==Mode::Pause;
-     const int count=pause?8:11;
+   if(mode==Mode::Settings){
+     using S=ns2ui::Setting;
+     if(press&HidNpadButton_B){mode=Mode::Library;saveUi();return;}
+     if(press&shoulder){
+       settingsTab=ns2ui::moveTab(settingsTab,(press&HidNpadButton_R)?1:-1);menu=0;noteUntil=0;return;
+     }
+     const auto& tab=ns2ui::settingsTabs[settingsTab];
+     if(press&(HidNpadButton_Up|HidNpadButton_StickLUp))menu=(menu+tab.count-1)%tab.count;
+     if(press&(HidNpadButton_Down|HidNpadButton_StickLDown))menu=(menu+1)%tab.count;
+     const bool confirm=press&HidNpadButton_A;
+     if(!(press&(HidNpadButton_A|HidNpadButton_Left|HidNpadButton_Right)))return;
+     const int step=(press&HidNpadButton_Left)?-1:1;
+     switch(tab.rows[menu]){
+       case S::Theme:theme=(theme+int(std::size(themes))+step)%std::size(themes);break;
+       case S::WaveMotion:waveMotion=!waveMotion;break;
+       case S::Resolution:
+         libraryResolution=(libraryResolution+3+step)%3;resolutionRejected=false;lastUiFrame=0;
+         if(libraryResolution&&appletGetOperationMode()!=AppletOperationMode_Console)
+           say("Higher UI resolution applies in docked mode only");
+         break;
+       case S::Screen:screenSize=(screenSize+3+step)%3;break;
+       case S::Fps:showFps=!showFps;break;
+       case S::Audio:sound=!sound;break;
+       case S::Filter:bilinear=!bilinear;break;
+       case S::ThreeD:
+         enhanced=!enhanced;
+         say(enhanced?"2x 3D rendering will apply at next game launch":"Native 3D rendering selected");break;
+       case S::Touch:touchEnabled=!touchEnabled;touchGate.suspend();pendingTouch.clear();break;
+       case S::Pair:if(confirm)pairControllers();return;
+       case S::RefreshNas:if(confirm)refreshNas();return;
+       case S::RescanCovers:if(confirm){art.clear();say("Cover cache refreshed");}return;
+       default:return;
+     }
+     saveUi();return;
+   }
+   if(mode==Mode::Pause){
+     constexpr int count=8;
      if(press&HidNpadButton_Up)menu=(menu+count-1)%count;
      if(press&HidNpadButton_Down)menu=(menu+1)%count;
-     if(press&HidNpadButton_B || ((press&HidNpadButton_A)&&pause&&menu==0)){
-       mode=pause?Mode::Playing:Mode::Library;if(pause){deadline=now();audioStart();}return;
+     if(press&HidNpadButton_B || ((press&HidNpadButton_A)&&menu==0)){
+       mode=Mode::Playing;deadline=now();audioStart();return;
      }
-     if(!pause&&menu==0&&(press&(HidNpadButton_Left|HidNpadButton_Right))){
-       const int n=std::size(themes);theme=(theme+((press&HidNpadButton_Left)?n-1:1))%n;return;
-     }
-     if(menu==(pause?1:2)&&(press&(HidNpadButton_A|HidNpadButton_Left|HidNpadButton_Right))){
+     if(menu==1&&(press&(HidNpadButton_A|HidNpadButton_Left|HidNpadButton_Right))){
        screenSize=(screenSize+((press&HidNpadButton_Left)?2:1))%3;return;
      }
-     if(pause&&menu==2&&(press&(HidNpadButton_A|HidNpadButton_Left|HidNpadButton_Right))){
+     if(menu==2&&(press&(HidNpadButton_A|HidNpadButton_Left|HidNpadButton_Right))){
        topCrop=(topCrop+((press&HidNpadButton_Left)?3:1))%4;
        saveUi();
        say(topCrop?"Top crop applied to the game picture":"Top crop off");
        return;
      }
-     if(!pause&&(menu==4||menu==5||menu==6)&&(press&(HidNpadButton_A|HidNpadButton_Left|HidNpadButton_Right))){
-       if(menu==4)bilinear=!bilinear;else if(menu==5)showFps=!showFps;
-       else {enhanced=!enhanced;say(enhanced?"2x 3D rendering will apply at next game launch":"Native 3D rendering selected");}
-       saveUi();
-       return;
-     }
-     if(!pause&&menu==7&&(press&(HidNpadButton_A|HidNpadButton_Left|HidNpadButton_Right))){
-       libraryResolution=(libraryResolution+((press&HidNpadButton_Left)?2:1))%3;
-       resolutionRejected=false;lastUiFrame=0;
-       if(libraryResolution&&appletGetOperationMode()!=AppletOperationMode_Console)
-         say("Higher UI resolution applies in docked mode only");
-       return;
-     }
      if(press&HidNpadButton_A){
-       if(pause){
-         if(menu==3||menu==4){
-           try{say(cheatsUsed?"Saving is paused for this cheat session":state(menu==3)?(menu==3?"State saved":"State loaded"):"Save state unavailable");}
-           catch(...){say("Save state could not be processed");}
-         }
-         if(menu==5){
-           try{openCheats();}catch(...){say("Cheat catalog could not be opened.");}
-         }
-         if(menu==6){psx::reset();say("Game reset");}
-         if(menu==7)stopGame();
-       }else{
-         if(menu==0)theme=(theme+1)%std::size(themes);
-         if(menu==1)sound=!sound;
-         if(menu==3){touchEnabled=!touchEnabled;touchGate.suspend();pendingTouch.clear();}
-         if(menu==8)refreshNas();
-         if(menu==9){art.clear();say("Cover cache refreshed");}
-         if(menu==10)pairControllers();
+       if(menu==3||menu==4){
+         try{say(cheatsUsed?"Saving is paused for this cheat session":state(menu==3)?(menu==3?"State saved":"State loaded"):"Save state unavailable");}
+         catch(...){say("Save state could not be processed");}
        }
+       if(menu==5){
+         try{openCheats();}catch(...){say("Cheat catalog could not be opened.");}
+       }
+       if(menu==6){psx::reset();say("Game reset");}
+       if(menu==7)stopGame();
      }
      return;
    }
    if(job==Job::Load){if(press&HidNpadButton_B)cancelTransfer=true;return;}
    if(press==HidNpadButton_B){if(exitConfirm.press(now()))quit=true;return;}
    if(press)exitConfirm.reset();
-   if(press&HidNpadButton_Y){mode=Mode::Settings;menu=0;return;}
+   if(press&HidNpadButton_Y){mode=Mode::Settings;settingsTab=0;menu=0;return;}
    if(press&HidNpadButton_X){scan();say("SD library refreshed");}
    if(press&HidNpadButton_Plus)grid=!grid;
    if(press&HidNpadButton_ZL){category=(category+3)%4;selected=0;rebuild();}
@@ -1025,7 +1104,7 @@ struct App {
    if(std::getline(f,line)){
      const auto c=ns2ui::UiConfig::parse(line,std::size(themes));
      grid=c.grid;sound=c.sound;theme=c.theme;touchEnabled=c.touch;screenSize=c.screen;
-     bilinear=c.bilinear;showFps=c.fps;topCrop=c.topCrop;enhanced=c.enhanced;
+     bilinear=c.bilinear;showFps=c.fps;topCrop=c.topCrop;enhanced=c.enhanced;waveMotion=c.waveMotion;
    }
    int total=0;while(total++<256&&std::getline(f,line)){
      if(line.size()>2048)continue;
@@ -1034,7 +1113,7 @@ struct App {
    }
  }
  void saveUi(){
-   string out=ns2ui::UiConfig{grid,sound,touchEnabled,bilinear,showFps,theme,screenSize,topCrop,enhanced}.line()+"\n";
+   string out=ns2ui::UiConfig{grid,sound,touchEnabled,bilinear,showFps,theme,screenSize,topCrop,enhanced,waveMotion}.line()+"\n";
    auto put=[&](const string& id,const char* prefix){if(id.find('\n')==string::npos&&out.size()<65536)out+=prefix+id+"\n";};
    for(const auto& f:favorites)put(f,"F ");for(const auto& r:recent)put(r,"R ");
    writeSafe(home+"/enhanced-ui.txt",out.data(),out.size());
