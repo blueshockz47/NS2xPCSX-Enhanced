@@ -4,11 +4,11 @@
 
 PlayStation (PS1) emulator for Nintendo Switch 2, powered by PCSX ReARMed. Runs from hbmenu under kaiHEN.
 
-[Install](#quick-start) · [What's new](#whats-new-in-v0110) · [Two-player setup](#two-player-setup) · [NAS setup](#nas-setup) · [Build from source](#build-from-source)
+[**Download v1.0.0-Stable (ZIP)**](https://github.com/blueshockz47/NS2xPCSX-Enhanced/releases/download/v1.0.0-Stable/NS2xPCSX-v1.0.0-Stable.zip) · [Release notes](https://github.com/blueshockz47/NS2xPCSX-Enhanced/releases/tag/v1.0.0-Stable) · [Install](#quick-start) · [What's new](#whats-new-in-v100-stable) · [Two-player setup](#two-player-setup) · [NAS setup](#nas-setup) · [Build from source](#build-from-source)
 
-**Current test build: v0.1.10.** The Switch 2 build and automated checks passed. Touch, Joy-Con pairing, docked 4K, and real-game performance still need console testing. No GitHub release has been published.
+**v1.0.0-Stable** is the first GitHub release. The native build and automated checks passed. Touch, Joy-Con pairing, docked 4K, and real-game performance still need console testing.
 
-## What's new in v0.1.10
+## What's new in v1.0.0-Stable
 
 | Feature | How to use it |
 | --- | --- |
@@ -20,7 +20,7 @@ PlayStation (PS1) emulator for Nintendo Switch 2, powered by PCSX ReARMed. Runs 
 
 ## Quick start
 
-1. Copy the `switch` folder from `NS2xPCSX-v0.1.10-test.zip` to the SD card root. If you don’t have the ZIP, [build the NRO from source](#build-from-source).
+1. Download the install ZIP above and copy its `switch` folder to the SD card root. You can also [build the NRO from source](#build-from-source).
 2. Put your own **512 KiB PS1 BIOS dump** in `/switch/NS2xPCSX/bios/`. Recommended filenames: `scph5500.bin`, `scph5501.bin`, or `scph5502.bin`.
 3. Put your games in `/roms/ps1/`. The library reads **CHD, CUE/BIN, PBP, and ISO**. Keep CUE/BIN files together and launch the CUE.
 4. Open **NS2xPCSX** in hbmenu. Press **A** to play. Try a local game before setting up the NAS.
