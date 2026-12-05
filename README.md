@@ -2,40 +2,59 @@
 
 # NS2xPCSX
 
-PlayStation (PS1) emulator for **Nintendo Switch 2** running in **kaiHEN**. Browse your games from the SD card or NAS with a controller. The search bar also supports touch.
+PlayStation (PS1) emulator for Nintendo Switch 2, powered by PCSX ReARMed. Runs from hbmenu under kaiHEN.
 
-**Current test build: v0.1.10.** The Switch 2 build and automated checks passed. Real-game performance, compatibility, and live NAS play still need hardware testing.
+[Install](#quick-start) · [What's new](#whats-new-in-v0110) · [Two-player setup](#two-player-setup) · [NAS setup](#nas-setup) · [Build from source](#build-from-source)
+
+**Current test build: v0.1.10.** The Switch 2 build and automated checks passed. Touch, Joy-Con pairing, docked 4K, and real-game performance still need console testing. No GitHub release has been published.
+
+## What's new in v0.1.10
+
+| Feature | How to use it |
+| --- | --- |
+| **Animated XMB-style background** | Set **Settings → Display → XMB wave motion** to **Still** if you prefer no movement. |
+| **Sharper text and menus** | Press **L/R** in Settings to switch between **Display**, **Playback**, **Controls**, and **Library**. The header has a PlayStation-style controller graphic and no resolution label. |
+| **Optional 1440p or 4K UI** | While docked, try **Display → Docked library resolution**. This changes the library and Settings only, not game rendering. The default is 720p. |
+| **Touch search only** | Tap the search bar or press **−** to open the native keyboard. Touch search is always on. Games, scrolling, and menus use the controller. |
+| **Local two-player Joy-Con** | **Pair two Joy-Con** is the only option in **Settings → Controls**. Pair each controller separately to play with one sideways Joy-Con per player. |
 
 ## Quick start
 
-1. Copy the `switch` folder from `NS2xPCSX-v0.1.10-test.zip` to the root of your SD card. The app should be at `/switch/NS2xPCSX/NS2xPCSX.nro`. If you already have the app, replace only the `.nro` to keep your saves and settings.
+1. Copy the `switch` folder from `NS2xPCSX-v0.1.10-test.zip` to the SD card root. If you don’t have the ZIP, [build the NRO from source](#build-from-source).
 2. Put your own **512 KiB PS1 BIOS dump** in `/switch/NS2xPCSX/bios/`. Recommended filenames: `scph5500.bin`, `scph5501.bin`, or `scph5502.bin`.
-3. Put your own game images in `/roms/ps1/`. The library reads **CHD, CUE/BIN, PBP, and ISO**. For CUE/BIN, keep the files together and select the CUE.
-4. Open **NS2xPCSX** in kaiHEN. Try one local game before setting up the NAS.
+3. Put your games in `/roms/ps1/`. The library reads **CHD, CUE/BIN, PBP, and ISO**. Keep CUE/BIN files together and launch the CUE.
+4. Open **NS2xPCSX** in hbmenu. Press **A** to play. Try a local game before setting up the NAS.
 
-No game images or BIOS files are included. If you don't have the test ZIP, see [Build from source](#build-from-source).
+**Updating?** Replace only `/switch/NS2xPCSX/NS2xPCSX.nro` to keep your saves, covers, and settings. No BIOS files or games are included.
 
-## Using the emulator
+## Controls
 
-- **Library:** Press **A** to play. Press **+** to switch between list and grid, **L/R** to page, **ZL/ZR** to change category, and **Y** for settings. Tap **Search** or press **−** to open the keyboard. Search is the only touch target and is always enabled; game selection, paging and menus use the controller.
-- **Pause menu:** Hold **L + R**, then press **+** to change screen size, crop a dark strip at the top, save or load a state, use cheats, reset, or return to the library.
-- **Cover art:** Put a PNG or JPEG up to 1024 × 1024 in `/switch/NS2xPCSX/covers/`, using the game's filename without its extension. For example, `Example.chd` uses `Example.png`.
-- **Display:** In **Y → Settings**, go to **Playback** and choose **Game filter → 2x Bilinear** to soften jagged edges or leave it at **Nearest** for crisp pixels. **FPS counter** shows measured emulation speed versus the game's target, not the display refresh rate. Both options are off by default. **3D resolution → 2x Enhanced** renders compatible low-resolution PS1 scenes at twice the internal resolution without switching your screen-size mode. Leave **Game filter** on **Nearest** for a sharper image. This can cost performance and typically won’t improve existing 2D assets or high-resolution modes.
-- **Appearance:** OLED Black is the default for new installs. Your saved theme stays unchanged when you update. The library, settings, pause and cheats now use the same frosted glass design, with an ambient backdrop, clearer focus outlines, and Open Sans text rasterized at the actual UI resolution. An original XMB-inspired wave moves behind the library; set **Display → XMB wave motion** to **Still** to stop it. Switch between Display, Playback, Controls, and Library with **L/R**. Long titles and search text are shortened cleanly; supported accented characters are preserved. While docked, choose **Y → Settings → Display → Docked library resolution** to try 1440p or 4K for the library and settings. The library header uses a PlayStation-style controller graphic and leaves the resolution readout in Settings. Higher resolutions are experimental and only apply until you close the app. If the framebuffer cannot be opened, the app returns to 720p. Handheld, game rendering and in-game menu resolution remain unchanged.
+| Button | Action |
+| --- | --- |
+| **A** | Play or select |
+| **+** | Switch List/Grid |
+| **L/R** | Change library page or Settings tab |
+| **ZL/ZR** | Change library category |
+| **Y** | Open Settings |
+| **B** twice in the library | Exit |
+| **L + R + Plus** in-game | Open the pause menu on a full controller |
 
-<details>
-<summary>In-game controls and cheats</summary>
+### Two-player setup
 
-This build supports two digital PS1 controllers. Switch **B** = Cross, **A** = Circle, **Y** = Square, and **X** = Triangle. Press **B** twice in the library to exit.
+1. Open **Y → Settings → Controls → Pair two Joy-Con**.
+2. Hold each controller sideways and press **SL + SR** on each separately, Player 1 first. If the pairing screen doesn’t open, use **HOME → Controllers → Change Grip/Order**.
+3. Choose a game's local two-player mode. A left/right pair registered together still counts as one controller.
 
-Open the pause menu and select **Cheats**. Press **A** to toggle a code and **L/R** to page through the list. Codes are matched to the disc's internal serial, not the filename. Some discs and revisions have no matching codes.
+On a sideways Joy-Con, the stick acts as the D-pad, the four face buttons map by position, **SL/SR** are **L1/R1**, physical **+** or **−** is **Start**, and stick click is **Select**. The original L (or R) and ZL (or ZR) act as L2 and R2. Player 1 can open the in-game menu with **SL + SR + stick click**. This supports two standard digital PS1 ports, not Multitap or online play.
 
-Cheats start off. Enabling one protects your normal progress by pausing memory-card writes and disabling save-state actions until you relaunch the game. Turning off a code doesn't undo what it already changed.
+## Cover art, cheats, and playback
 
-</details>
+- **Cover art:** Put PNG or JPEG files up to 1024 × 1024 in `/switch/NS2xPCSX/covers/`. Use the same base filename as the game, e.g. `Example.png` for `Example.chd`.
+- **Offline cheats:** Open **Cheats** from the pause menu. Codes are matched to the disc serial, not the filename, and start off. Turning on a cheat pauses memory-card and save-state writes for that session.
+- **Playback:** Native 3D rendering, nearest-neighbor filtering, no frameskip, and game sound are the defaults. **Settings → Playback** offers **2x Bilinear** and **2x Enhanced**. They’re optional and may cost performance. The **FPS counter** is in **Display** and reports emulation speed, not the screen refresh rate.
+- **Picture borders:** If a game has a dark strip inside the image, try **Pause → Top crop**, starting at **2%**. Leave it off for games without a border.
 
-<details>
-<summary>Play from a NAS (SMB2/3)</summary>
+## NAS setup
 
 Create `/switch/NS2xPCSX/smb.conf`:
 
@@ -47,29 +66,13 @@ user=YOUR_READ_ONLY_USER
 password=YOUR_PASSWORD
 ```
 
-Use your NAS IPv4 address and a dedicated read-only account. Leave `folder=` blank to use the share root. Keep the file private: it stores your password.
+Use your NAS IPv4 address and a dedicated read-only SMB 2/3 account. Leave `folder=` blank to use the share root. Keep the file private because it stores the password.
 
-In the library, open **Y → Settings → Library → Refresh NAS library**, then switch to the **NAS** category. The app copies one standalone **CHD or PBP** (up to **900 MiB**) to the SD card before play. Keep enough free space for the whole disc. **B** cancels the copy, and the app never writes to the NAS. Relaunching the same NAS game in one app session can reuse its SD copy after checking that the NAS file still matches. The copy is removed when you exit normally or switch to another NAS game.
-
-</details>
-
-### Local two-player play
-
-Open **Y → Settings → Controls → Pair two Joy-Con**. Detach both controllers and hold them sideways, then press **SL + SR** on each separately, in player order. If the pairing popup cannot open, use **HOME → Controllers → Change Grip/Order** instead. A left/right pair registered as a single controller still counts as one player.
-
-Choose the local two-player mode in a game that supports it. A sideways stick acts as the PS1 D-pad, the four face buttons map by position, SL/SR are L1/R1, the physical + or − button is Start, and stick click is Select. The original L (or R) and ZL (or ZR) act as L2 and R2. **SL + SR + stick click** opens the in-game menu from the controller operating the app (normally Player 1). Full controllers keep their original controls. This uses the two standard digital PS1 ports, not a Multitap or online play.
-
-## Default performance and sound
-
-New installs use native 3D rendering, nearest-neighbor display filtering, no frameskip, and game sound on. Emulation follows each game's PS1 timing; it does not force a 50 Hz title to 60 Hz. Keep 2x Enhanced and 2x Bilinear off to give the emulator the most headroom; saved preferences are preserved when you update.
-
-The [PCSX ReARMed core](https://docs.libretro.com/library/pcsx_rearmed/) uses its lightweight Simple sound interpolation with CD audio and XA decoding enabled. Output uses a continuous stereo resampler and primes a small queue before playback to absorb brief timing stalls. The app samples emulation FPS and logs empty-queue polls, audio buffer overflow, and submit errors in `/switch/NS2xPCSX/launch.log`. Those counters help diagnose stutter; they are not a guarantee of glitch-free audio. Real-game performance and audio still need a console test.
+Open **Settings → Library → Refresh NAS library**, then switch to the **NAS** category. NAS play supports standalone **CHD or PBP** files up to **900 MiB**. The disc is copied to SD before play, so leave enough free space. Press **B** to cancel. NS2xPCSX never writes to the NAS.
 
 ## Troubleshooting
 
-If a game has a dark strip inside the picture, try **Pause → Top crop**, starting at **2%** and increasing only if needed. This trims game pixels from the top edge; leave it off for games without a border. It does not remove bars added by a screen-size mode.
-
-If a game doesn't launch, check the BIOS and game paths above. For CUE/BIN, check that the filenames listed in the CUE match the files on your SD card. If you're reporting a problem, include the game, region, format, and `/switch/NS2xPCSX/launch.log`. To get an FPS reading, play uninterrupted for about eight seconds before checking the log.
+If a game won’t launch, check the BIOS path and, for CUE/BIN games, that filenames match the CUE. When reporting an issue, include the app version, game, region, format, and relevant lines from `/switch/NS2xPCSX/launch.log`. Remove private paths or account information before sharing a log.
 
 ## Build from source
 
