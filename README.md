@@ -102,4 +102,11 @@ This checks text widths and grayscale hinting at the standard, 1440p, and 2160p 
 - **[Libretro Database](https://github.com/libretro/libretro-database)**, **Redump**, and original cheat authors: [disc metadata and cheat catalog](assets/psx-cheats-NOTICE.txt). The catalog is shipped separately under CC BY-SA 4.0.
 - **[libsmb2](https://github.com/sahlberg/libsmb2)** and **[stb](https://github.com/nothings/stb)**: NAS access and cover decoding. The interface and launcher typography use **Open Sans** ([Apache 2.0](assets/fonts/OpenSans-Apache-2.0.txt), [notice](assets/fonts/NOTICE.txt)).
 
-See [LICENSE](LICENSE) and the bundled third-party notices.
+
+## License
+
+The NS2xPCSX frontend is licensed under the [GNU General Public License v2.0 or later](LICENSE). Bundled third-party components retain their own licenses and notices.
+
+## Support the project
+
+If you enjoy NS2xPCSX and want to support future development and hardware testing, you can [buy me a coffee on Ko-fi](https://ko-fi.com/blueshockz47).
