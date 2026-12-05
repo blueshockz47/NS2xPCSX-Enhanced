@@ -13,6 +13,7 @@
 #include "menu_hint.h"
 #include "screen_size.h"
 #include "dpad_motion.h"
+#include "pad_mark.h"
 #include "header_layout.h"
 #include "page_repeat.h"
 #include "exit_confirm.h"
@@ -208,14 +209,28 @@ struct App {
    return 54*((color>>16)&255)+183*((color>>8)&255)+19*(color&255)>128*256;
  }
  void rounded(int x,int y,int w,int h,int radius,uint32_t color,unsigned opacity=255){
-   if(w<=0||h<=0)return; radius=std::min({radius,w/2,h/2});
+   if(w<=0||h<=0||!opacity)return;
+   radius=std::min({radius,w/2,h/2});
    if(radius<2){overlay(x,y,w,h,color,opacity);return;}
-   overlay(x,y+radius,w,h-2*radius,color,opacity);
-   for(int line=0;line<radius;++line){
-     const int distance=radius-line-1;
-     const int inset=radius-static_cast<int>(std::sqrt(radius*radius-distance*distance));
-     overlay(x+inset,y+line,w-inset*2,1,color,opacity);
-     overlay(x+inset,y+h-1-line,w-inset*2,1,color,opacity);
+   // Rasterize the curve at the real framebuffer resolution. Blend just its
+   // subpixel edges, while filling the interior with opaque horizontal runs.
+   const int x0=pixels.x(x),x1=pixels.x(x+w),y0=pixels.y(y),y1=pixels.y(y+h);
+   const int r=pixels.y(radius);
+   for(int yy=std::max(0,y0);yy<std::min(pixels.h,y1);++yy){
+     const float dy=std::max(0.f,r-0.5f-std::min(yy-y0,y1-1-yy));
+     const float inset=dy>0?r-std::sqrt(std::max(0.f,r*float(r)-dy*dy)):0.f;
+     const int n=static_cast<int>(inset);
+     const int left=x0+n,right=x1-n-1;
+     const unsigned edge=static_cast<unsigned>(opacity*(1.f-inset+n)+0.5f);
+     if(left>right)continue;
+     auto* row=buf+yy*stride;
+     const int from=std::max(0,left+1),to=std::min(pixels.w,right);
+     if(from<to){
+       if(opacity==255)std::fill(row+from,row+to,pixel(color));
+       else for(int xx=from;xx<to;++xx)row[xx]=blend(row[xx],color,opacity);
+     }
+     if(left>=0&&left<pixels.w)row[left]=blend(row[left],color,edge);
+     if(right!=left&&right>=0&&right<pixels.w)row[right]=blend(row[right],color,edge);
    }
  }
  void glass(int x,int y,int w,int h,int radius,bool active=false,bool raised=false){
@@ -275,16 +290,41 @@ struct App {
    badgeX=d.x;badgeY=d.y;
  }
  void drawBadge(){
-   glass(34,18,59,43,13,false,true);
-   const int dx=static_cast<int>(std::lround(badgeX*4)),dy=static_cast<int>(std::lround(badgeY*4));
-   const int x=54+dx,y=39+dy;
-   rounded(x-13,y-5,26,10,3,0x061124);
-   rounded(x-5,y-13,10,26,3,0x061124);
-   const auto active=(std::abs(badgeX)+std::abs(badgeY)>0.11f)?0x66ffe4u:0xbbcfffu;
-   rounded(x-12,y-5,24,8,2,active);
-   rounded(x-4,y-12,8,23,2,active);
-   rounded(74,41,7,7,3,0xff588f);
-   rounded(83,33,6,6,3,0xffa0bc);
+   namespace g=ns2ui::padmark;
+   const int scale=pixels.w/W;
+   const float dX=badgeX*1.6f,dY=badgeY*1.6f;
+   const bool active=std::abs(badgeX)+std::abs(badgeY)>0.11f;
+   for(int yy=0;yy<g::h*scale;++yy)for(int xx=0;xx<g::w*scale;++xx){
+     const float x=(xx+.5f)/scale,y=(yy+.5f)/scale;
+     auto& out=buf[(pixels.y(g::y)+yy)*stride+pixels.x(g::x)+xx];
+     const auto paint=[&](float d,uint32_t color){
+       const auto alpha=g::coverage(d,scale);
+       if(alpha)out=alpha==255?pixel(color):blend(out,color,alpha);
+     };
+     const float shape=g::shell(x,y);
+     paint(g::shell(x,y-1.6f)-.8f,0x101728);
+     if(shape>1)continue;
+     paint(shape,0x75849b);
+     paint(shape+1.f,mix(0xf0f6ff,0xaabbd5,static_cast<unsigned>(std::clamp(y/43.f,0.f,1.f)*255)));
+     // Separate directional buttons and inset analog sticks.
+     const auto direction=[&](float bx,float by,float sx,float sy){
+       paint(g::box(x,y,bx+dX,by+dY,sx,sy,.65f),active?0x075b63:0x273650);
+     };
+     direction(13,17,2,1.55f);direction(23,17,2,1.55f);
+     direction(18,12,1.55f,2);direction(18,22,1.55f,2);
+     for(const float knob:{28.5f,46.5f}){
+       paint(g::circle(x,y,knob,27.5f,4.35f),0x52667c);
+       paint(g::circle(x,y,knob+(knob<37?dX:0),27+(knob<37?dY:0),3.05f),0x202c42);
+     }
+     for(const float ctr:{33.f,42.f})paint(g::box(x,y,ctr,16.75f,1.9f,.85f,.55f),0x394b65);
+     const auto face=[&](float bx,float by){paint(g::circle(x,y,bx,by,3.8f),0x243450);};
+     face(57,11.5f);face(63.6f,18);face(57,24.5f);face(50.4f,18);
+     // Triangle, circle, cross, square, in the classic PlayStation order.
+     paint(std::min({g::capsule(x,y,57,9.3f,55.2f,12.7f,.48f),g::capsule(x,y,55.2f,12.7f,58.8f,12.7f,.48f),g::capsule(x,y,58.8f,12.7f,57,9.3f,.48f)}),0x72efd4);
+     paint(std::abs(g::circle(x,y,63.6f,18,1.72f))-.56f,0xff8995);
+     paint(std::min(g::capsule(x,y,55.65f,23.15f,58.35f,25.85f,.55f),g::capsule(x,y,58.35f,23.15f,55.65f,25.85f,.55f)),0x91cfff);
+     paint(std::abs(g::box(x,y,50.4f,18,1.65f,1.65f,.14f))-.48f,0xf5abed);
+   }
  }
  void key(int x,int y,int w,const string& glyph,bool primary=false,unsigned a=255){
    const auto k=primary?0x75ffe0u:(pale(p().panel)?0x303d69u:0xb6c7f5u);
@@ -296,6 +336,20 @@ struct App {
    const int inset=std::max(3,(w-labelWidth)/2);
    text(x+inset,y+22,17,glyph,pale(k)?0x071429:0xffffff,w-inset-3,a,strong);
  }
+ void centeredLabel(int x,int y,int w,int size,const string& label,uint32_t color){
+   FT_Face strong=wordmarkFace?wordmarkFace:face;
+   const auto run=ns2ui::typeset(strong,pixels.font(size),label,pixels.x(w-14));
+   const int logical=(run.width*W+pixels.w-1)/pixels.w;
+   const int inset=std::max(7,(w-logical)/2);
+   text(x+inset,y,size,label,color,w-inset-7,255,strong);
+ }
+ void navTile(int x,int y,int w,int h,bool active=false){
+   const auto& c=p();const bool light=pale(c.panel);
+   const auto edge=active?mix(c.accent,c.fg,42):mix(c.line,c.fg,70);
+   const auto fill=active?mix(c.sel,c.accent,light?42:36):mix(c.panel,c.bg,18);
+   rounded(x,y,w,h,10,edge);
+   rounded(x+1,y+1,w-2,h-2,9,fill);
+ }
  void binding(int x,int y,int keyW,const string& button,const string& caption,int maxw,bool primary=false){
    glass(x-6,y-5,maxw,41,15,primary);
    key(x,y,keyW,button,primary);
@@ -306,36 +360,35 @@ struct App {
    const auto& c=p();backdrop();
    const bool light=pale(c.panel);
    const uint32_t sea=light?0x005f7b:0x5fffe9, orchid=light?0x71319f:0xc989ff;
-   glass(22,9,1236,111,22,false,true);
+   glass(22,9,1236,111,18,false,true);
    drawBadge();
    FT_Face brand=wordmarkFace?wordmarkFace:face;
-   const int split=text(110,53,37,"NS2x",c.fg,102,255,brand);
-   const int brandEnd=text(split+2,53,37,"PCSX",sea,111,255,brand);
-   strip(111,61,std::max(1,brandEnd-111),2,orchid,sea);
-   glass(319,24,118,33,12,false);
-   text(335,46,15,"ENHANCED",c.fg,96,255,wordmarkFace);
-   text(455,48,16,"PLAYSTATION  /  "+std::to_string(pixels.h)+"p UI",c.dim,286);
+   const int split=text(117,53,37,"NS2x",c.fg,108,255,brand);
+   const int brandEnd=text(split+2,53,37,"PCSX",sea,117,255,brand);
+   strip(117,61,std::max(1,brandEnd-117),2,orchid,sea);
+   navTile(332,24,118,33);
+   centeredLabel(332,46,118,16,"ENHANCED",c.fg);
    const char* tabs[]={"ALL GAMES","FAVOURITES","RECENT","NAS"};
    key(ns2ui::Zl.x,76,ns2ui::Zl.w,"ZL");
    for(int i=0;i<4;i++){
      const auto t=ns2ui::category(i);
-     glass(t.x,75,t.w,33,12,i==category);
-     if(i==category)rounded(t.x+8,102,t.w-16,3,1,c.accent);
-     text(t.x+10,98,17,tabs[i],c.fg,t.w-20,255,i==category?wordmarkFace:face);
+     navTile(t.x,74,t.w,35,i==category);
+     if(i==category)rect(t.x+14,104,t.w-28,2,sea);
+     centeredLabel(t.x,98,t.w,18,tabs[i],c.fg);
    }
    key(ns2ui::Zr.x,76,ns2ui::Zr.w,"ZR");
    const auto search=ns2ui::SearchBar;
-   glass(search.x,ns2ui::searchTop,search.w,ns2ui::searchHeight,16,false,true);
-   text(search.x+18,49,22,query.empty()?"Search your library":clean(query),c.fg,search.w-141);
+   navTile(search.x,ns2ui::searchTop,search.w,ns2ui::searchHeight);
+   text(search.x+18,49,22,query.empty()?"Search your library":clean(query),c.fg,search.w-141,255,wordmarkFace);
    if(touchEnabled)text(search.end()-117,48,16,"Tap to search",c.dim,104);
    const int start=ns2ui::pageStart(selected,pageSize(),shown.size()),end=std::min(start+pageSize(),static_cast<int>(shown.size()));
    const int pages=std::max(1,(static_cast<int>(shown.size())+pageSize()-1)/pageSize());
    const auto pg=ns2ui::topRightCell(0),total=ns2ui::topRightCell(1),view=ns2ui::topRightCell(2);
-   for(auto cell:{view,pg,total})glass(cell.x,74,cell.w,35,12,false);
+   for(auto cell:{view,pg,total})navTile(cell.x,74,cell.w,35);
    key(view.x+6,76,29,"+");
    text(view.x+45,98,18,grid?"Grid view":"List view",c.fg,view.w-49);
-   text(pg.x+12,98,17,"Page "+std::to_string(start/pageSize()+1)+" / "+std::to_string(pages),c.dim,pg.w-24);
-   text(total.x+12,98,17,std::to_string(shown.size())+" games",c.dim,total.w-24);
+   centeredLabel(pg.x,98,pg.w,17,"Page "+std::to_string(start/pageSize()+1)+" / "+std::to_string(pages),c.fg);
+   centeredLabel(total.x,98,total.w,17,std::to_string(shown.size())+" games",c.fg);
    if(shown.empty()){
      glass(34,139,1209,214,24,false,true);
      text(61,185,17,"PLAYSTATION LIBRARY",c.accent);
@@ -346,13 +399,13 @@ struct App {
      int n=i-start,x=34+n%4*306,y=139+n/4*174;
      glass(x,y,291,163,17,i==selected,i==selected);
      coverBox(shown[i],x+95,y+9,101,120);
-     text(x+12,y+151,18,clean(stem(shown[i].name)),c.fg,264);
+     text(x+12,y+151,18,clean(stem(shown[i].name)),c.fg,264,255,i==selected?wordmarkFace:face);
      if(shown[i].nas)text(x+236,y+28,13,"NAS",c.accent);
    } else if(!shown.empty()){
      for(int i=start;i<end;++i){const int y=141+(i-start)*50;
        const bool focus=i==selected;
        glass(35,y,802,45,13,focus);
-       text(54,y+30,22,clean(stem(shown[i].name)),c.fg,682);
+       text(54,y+30,22,clean(stem(shown[i].name)),c.fg,682,255,focus?wordmarkFace:face);
        rounded(744,y+10,67,25,8,focus?mix(c.panel,c.accent,39):c.panel);
        text(757,y+28,15,shown[i].nas?"NAS":"SD",c.fg);
      }

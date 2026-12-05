@@ -28,11 +28,11 @@ int main() {
      assert(!run.clipped&&run.width<=w*scale&&run.count>0);
      return run.width;
    };
-   const int brand=fixed(semibold,37,"NS2x",102)+fixed(semibold,37,"PCSX",111)+2*scale;
-   assert(brand<=201*scale);
-   fixed(semibold,17,"FAVOURITES",124);
-   fixed(regular,17,"FAVOURITES",124);
-   for(auto label:{"ALL GAMES","RECENT","NAS"})fixed(semibold,17,label,124);
+   const int brand=fixed(semibold,37,"NS2x",108)+fixed(semibold,37,"PCSX",117)+2*scale;
+   assert(brand<=207*scale);
+   fixed(semibold,18,"FAVOURITES",130);
+   fixed(regular,18,"FAVOURITES",130);
+   for(auto label:{"ALL GAMES","RECENT","NAS"})fixed(semibold,18,label,130);
    fixed(semibold,17,"ZL",33);fixed(semibold,17,"ZR",33);
    fixed(semibold,17,"L/R",47);
    fixed(semibold,17,"L + R + +",102);

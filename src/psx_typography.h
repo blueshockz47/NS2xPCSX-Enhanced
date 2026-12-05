@@ -25,7 +25,7 @@ inline uint32_t nextCodepoint(std::string_view text,std::size_t& at){
  return cp;
 }
 
-inline constexpr FT_Int32 fontFlags=FT_LOAD_NO_BITMAP|FT_LOAD_TARGET_LIGHT;
+inline constexpr FT_Int32 fontFlags=FT_LOAD_NO_BITMAP|FT_LOAD_TARGET_NORMAL;
 struct TypesetGlyph {FT_UInt glyph;int x;};
 struct Typeset {
  std::array<TypesetGlyph,256> entries{};

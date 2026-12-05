@@ -4,11 +4,11 @@
 
 PlayStation (PS1) emulator for **Nintendo Switch 2** running in **kaiHEN**. Browse your games from the SD card or NAS with a controller or touchscreen.
 
-**Current test build: v0.1.3.** The Switch 2 build and automated checks passed. Real-game performance, compatibility, and live NAS play still need hardware testing.
+**Current test build: v0.1.7.** The Switch 2 build and automated checks passed. Real-game performance, compatibility, and live NAS play still need hardware testing.
 
 ## Quick start
 
-1. Copy the `switch` folder from `NS2xPCSX-v0.1.3-test.zip` to the root of your SD card. The app should be at `/switch/NS2xPCSX/NS2xPCSX.nro`. If you already have the app, replace only the `.nro` to keep your saves and settings.
+1. Copy the `switch` folder from `NS2xPCSX-v0.1.7-test.zip` to the root of your SD card. The app should be at `/switch/NS2xPCSX/NS2xPCSX.nro`. If you already have the app, replace only the `.nro` to keep your saves and settings.
 2. Put your own **512 KiB PS1 BIOS dump** in `/switch/NS2xPCSX/bios/`. Recommended filenames: `scph5500.bin`, `scph5501.bin`, or `scph5502.bin`.
 3. Put your own game images in `/roms/ps1/`. The library reads **CHD, CUE/BIN, PBP, and ISO**. For CUE/BIN, keep the files together and select the CUE.
 4. Open **NS2xPCSX** in kaiHEN. Try one local game before setting up the NAS.
@@ -21,7 +21,7 @@ No game images or BIOS files are included. If you don't have the test ZIP, see [
 - **Pause menu:** Hold **L + R**, then press **+** to change screen size, crop a dark strip at the top, save or load a state, use cheats, reset, or return to the library.
 - **Cover art:** Put a PNG or JPEG up to 1024 × 1024 in `/switch/NS2xPCSX/covers/`, using the game's filename without its extension. For example, `Example.chd` uses `Example.png`.
 - **Display:** In **Y → Settings**, choose **Game filter → 2x Bilinear** to soften jagged edges or leave it at **Nearest** for crisp pixels. **FPS counter** shows measured emulation speed versus the game's target, not the display refresh rate. Both options are off by default. **3D resolution → 2x Enhanced** renders compatible low-resolution PS1 scenes at twice the internal resolution without switching your screen-size mode. Leave **Game filter** on **Nearest** for a sharper image. This can cost performance and typically won’t improve existing 2D assets or high-resolution modes.
-- **Appearance:** OLED Black is the default for new installs. Your saved theme stays unchanged when you update.
+- **Appearance:** OLED Black is the default for new installs. Your saved theme stays unchanged when you update. The library, settings, pause and cheats now use the same frosted glass design, with an ambient backdrop, clearer focus outlines, and Open Sans text rasterized at the actual UI resolution. Long titles and search text are shortened cleanly; supported accented characters are preserved. While docked, choose **Y → Settings → Docked library resolution** to try 1440p or 4K for the library and settings. The library header uses a PlayStation-style controller graphic and leaves the resolution readout in Settings. Higher resolutions are experimental and only apply until you close the app. If the framebuffer cannot be opened, the app returns to 720p. Handheld, game rendering and in-game menu resolution remain unchanged.
 
 <details>
 <summary>In-game controls and cheats</summary>
@@ -53,6 +53,12 @@ In the library, open **Y → Refresh NAS library**, then switch to the **NAS** c
 
 </details>
 
+## Default performance and sound
+
+New installs use native 3D rendering, nearest-neighbor display filtering, no frameskip, and game sound on. Emulation follows each game's PS1 timing; it does not force a 50 Hz title to 60 Hz. Keep 2x Enhanced and 2x Bilinear off to give the emulator the most headroom; saved preferences are preserved when you update.
+
+The [PCSX ReARMed core](https://docs.libretro.com/library/pcsx_rearmed/) uses its lightweight Simple sound interpolation with CD audio and XA decoding enabled. Output uses a continuous stereo resampler and primes a small queue before playback to absorb brief timing stalls. The app samples emulation FPS and logs empty-queue polls, audio buffer overflow, and submit errors in `/switch/NS2xPCSX/launch.log`. Those counters help diagnose stutter; they are not a guarantee of glitch-free audio. Real-game performance and audio still need a console test.
+
 ## Troubleshooting
 
 If a game has a dark strip inside the picture, try **Pause → Top crop**, starting at **2%** and increasing only if needed. This trims game pixels from the top edge; leave it off for games without a border. It does not remove bars added by a screen-size mode.
@@ -70,32 +76,21 @@ bash tools/test.sh
 
 The build produces `dist/NS2xPCSX.nro`. It uses the PCSX ReARMed interpreter, not a JIT. Host tests use a synthetic PS1 program and don't require a BIOS or commercial game.
 
-## Credits
-
-- **SwitchNest**: NS2xPCSX frontend, Switch 2 integration, and launcher art.
-- **[PCSX ReARMed](https://github.com/libretro/pcsx_rearmed)** and upstream **PCSX** contributors: PS1 emulation.
-- **[Libretro Database](https://github.com/libretro/libretro-database)**, **Redump**, and original cheat authors: [disc metadata and cheat catalog](assets/psx-cheats-NOTICE.txt). The catalog is shipped separately under CC BY-SA 4.0.
-- **[libsmb2](https://github.com/sahlberg/libsmb2)**, **[stb](https://github.com/nothings/stb)**, and **Roboto**: NAS access, cover decoding, and the interface font. The launcher wordmark uses **Open Sans** outlines. Thanks to **[Rodpad / SW2NES](https://github.com/Rodpad/SW2NES)** for the Roboto asset source used by the build.
-
-See [LICENSE](LICENSE) and the bundled third-party notices.
-
-## Glass interface test build
-
-The v0.1.4 test build restyles the gallery, search, settings, pause and cheat menus. Open **Y → Settings → Docked library resolution** to choose **Standard (720p)**, **1440p docked**, or **4K docked** for the current session. Higher resolutions are for the library and its settings only; gameplay and the existing scaling controls are unchanged. The high-resolution renderer returns to Standard when unavailable. Native compilation and offscreen rendering passed; real docked operation and performance remain unverified.
-
-## Typography update
-
-v0.1.5 uses Open Sans Regular and Semibold for UI text, with grayscale antialiasing, a clean upright wordmark, rebalanced button labels, and width-aware truncation. The bundled fonts and license are in `assets/fonts/`. Emulation and gameplay rendering are unchanged.
-
 To run the optional typography regression on a host with FreeType development headers:
 
 ```sh
-c++ -std=c++17 -O2 -Isrc tests/typography_test.cpp $(pkg-config --cflags --libs freetype2) -o /tmp/ns2xpcsx-typography
+c++ -std=c++17 -O2 -Isrc tests/typography_test.cpp \
+  $(pkg-config --cflags --libs freetype2) -o /tmp/ns2xpcsx-typography
 /tmp/ns2xpcsx-typography
 ```
 
 This checks text widths and grayscale hinting at the standard, 1440p, and 2160p UI scales without booting a game.
 
-## Playback defaults
+## Credits
 
-v0.1.6 keeps native 3D resolution, nearest scaling and sound on as the fresh-install defaults. 2x enhancement is still optional, and saved preferences are preserved. PCSX ReARMed uses region-native timing, no intentional frameskip, Simple SPU interpolation, and keeps CD audio, XA audio and the upstream reverb default. A phase-continuous stereo resampler and bounded output queue help avoid gaps between audio batches. See the [upstream core options](https://docs.libretro.com/library/pcsx_rearmed/). The host cadence test covers a simulated one-frame stall at 50 and 60 Hz. Docked and handheld performance are not hardware-verified. For a console check, run one local music-heavy game and review the FPS and audio queue diagnostics in `/switch/NS2xPCSX/launch.log`.
+- **SwitchNest**: NS2xPCSX frontend, Switch 2 integration, and launcher art.
+- **[PCSX ReARMed](https://github.com/libretro/pcsx_rearmed)** and upstream **PCSX** contributors: PS1 emulation.
+- **[Libretro Database](https://github.com/libretro/libretro-database)**, **Redump**, and original cheat authors: [disc metadata and cheat catalog](assets/psx-cheats-NOTICE.txt). The catalog is shipped separately under CC BY-SA 4.0.
+- **[libsmb2](https://github.com/sahlberg/libsmb2)** and **[stb](https://github.com/nothings/stb)**: NAS access and cover decoding. The interface and launcher typography use **Open Sans** ([Apache 2.0](assets/fonts/OpenSans-Apache-2.0.txt), [notice](assets/fonts/NOTICE.txt)).
+
+See [LICENSE](LICENSE) and the bundled third-party notices.
