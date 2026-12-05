@@ -3,6 +3,22 @@
 #include <cassert>
 #include <cstring>
 #include <iostream>
+// Host-only exports let the test poll the same PS1 port response as a game.
+extern "C" unsigned char PAD1_startPoll();
+extern "C" unsigned char PAD2_startPoll();
+extern "C" unsigned char PAD1_poll(unsigned char,int*);
+extern "C" unsigned char PAD2_poll(unsigned char,int*);
+static unsigned padPressed(unsigned port){
+ const auto start=port==0?PAD1_startPoll:PAD2_startPoll;
+ const auto poll=port==0?PAD1_poll:PAD2_poll;
+ int more=0;
+ assert(start()==0xff);
+ assert(poll(0x42,&more)==0x41&&more); // Standard digital PS1 pad
+ assert(poll(0,&more)==0x5a&&more);
+ const unsigned low=poll(0,&more);
+ const unsigned high=poll(0,&more);
+ return (low|(high<<8))^0xffffu;
+}
 int main(int argc,char** argv){
  assert(argc==3||argc==4);
  const bool enhanced=argc==4;
@@ -14,6 +30,19 @@ int main(int argc,char** argv){
    if(pic.w&&pic.h){assert(pic.pixels.size()==pic.w*pic.h);++frames;}
    audio+=psx::audio().size()/2;
  }
+ psx::Pad one{},two{};
+ one.digital=(1u<<RETRO_DEVICE_ID_JOYPAD_B)|(1u<<RETRO_DEVICE_ID_JOYPAD_RIGHT);
+ two.digital=(1u<<RETRO_DEVICE_ID_JOYPAD_A)|(1u<<RETRO_DEVICE_ID_JOYPAD_LEFT);
+ psx::tick(one,two);
+ const unsigned first=(1u<<14)|(1u<<5),second=(1u<<13)|(1u<<7);
+ assert(padPressed(0)==first&&padPressed(1)==second);
+ psx::tick(two,one);
+ assert(padPressed(0)==second&&padPressed(1)==first);
+ psx::tick({},two);
+ assert(padPressed(0)==0&&padPressed(1)==second);
+ psx::tick(one);
+ assert(padPressed(0)==first&&padPressed(1)==0);
+ std::cout<<"PCSX serial polling: both ports, swapped masks and released inputs passed\n";
  const auto& picture=psx::picture();
  assert(picture.w==(enhanced?640u:320u)&&picture.h==(enhanced?480u:240u));
  std::cout<<"PCSX GPU rendered "<<picture.w<<"x"<<picture.h<<(enhanced?" at 2x":" at native resolution")<<'\n';

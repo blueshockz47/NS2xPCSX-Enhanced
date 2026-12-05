@@ -3,6 +3,7 @@
 #include "psx_cheats.h"
 extern "C" char CdromId[10];
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <cstdarg>
@@ -19,7 +20,7 @@ std::map<std::string,std::string> opts;
 retro_pixel_format px=RETRO_PIXEL_FORMAT_0RGB1555;
 double frameRate=60.0,sampleRate=44100.0;
 bool loaded=false,inited=false;
-Pad input{};
+std::array<Pad,2> inputs{};
 void coreLog(retro_log_level,const char*, ...){}
 void variable(const char* key,const char* values) {
   if(!key||!values)return;
@@ -97,7 +98,8 @@ size_t batch(const int16_t* data,size_t n) {
 }
 void poll(){}
 int16_t inputState(unsigned port,unsigned device,unsigned index,unsigned id) {
- if(port!=0)return 0;
+ if(port>=inputs.size())return 0;
+ const Pad& input=inputs[port];
  if(device==RETRO_DEVICE_JOYPAD){
    if(id==RETRO_DEVICE_ID_JOYPAD_MASK)return static_cast<int16_t>(input.digital);
    if(id<16)return (input.digital>>id)&1u;
@@ -123,7 +125,7 @@ bool open(const std::string& path,const std::string& system,const std::string& s
  retro_game_info info{};info.path=path.c_str();
  if(!retro_load_game(&info)){error="PS1 core could not open this image. Check the image and BIOS.";close();return false;}
  loaded=true;
- retro_set_controller_port_device(0,RETRO_DEVICE_JOYPAD);
+ for(unsigned i=0;i<inputs.size();++i)retro_set_controller_port_device(i,RETRO_DEVICE_JOYPAD);
  retro_system_av_info av{};retro_get_system_av_info(&av);
  if(av.timing.fps>=40&&av.timing.fps<=120)frameRate=av.timing.fps;
  if(av.timing.sample_rate>=32000&&av.timing.sample_rate<=96000)sampleRate=av.timing.sample_rate;
@@ -132,7 +134,7 @@ bool open(const std::string& path,const std::string& system,const std::string& s
 void close(){
  if(loaded){retro_cheat_reset();retro_unload_game();loaded=false;}
  if(inited){retro_deinit();inited=false;}
- frame.w=frame.h=0;frame.pixels.clear();sound.clear();input={};opts.clear();
+ frame.w=frame.h=0;frame.pixels.clear();sound.clear();inputs={};opts.clear();
 }
 bool active(){return loaded;}
 std::string discSerial(){return loaded&&CdromId[9]=='\0'?psxcheat::serial(std::string_view(CdromId,9)):std::string();}
@@ -147,7 +149,7 @@ void applyCheats(const std::vector<std::string>& codes){
  }
 }
 void reset(){if(loaded)retro_reset();}
-void tick(Pad p){input=p;sound.clear();if(loaded)retro_run();}
+void tick(Pad p1,Pad p2){inputs={p1,p2};sound.clear();if(loaded)retro_run();}
 const Picture& picture(){return frame;}
 const std::vector<int16_t>& audio(){return sound;}
 double fps(){return frameRate;}

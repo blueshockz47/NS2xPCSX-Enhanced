@@ -1,4 +1,4 @@
 {
-  global: retro_*; CdromId;
+  global: retro_*; CdromId; PAD1_startPoll; PAD1_poll; PAD2_startPoll; PAD2_poll;
   local: *;
 };

@@ -14,7 +14,7 @@ bool active();
 std::string discSerial();
 void applyCheats(const std::vector<std::string>& codes);
 void reset();
-void tick(Pad pad);
+void tick(Pad playerOne,Pad playerTwo={});
 const Picture& picture();
 const std::vector<int16_t>& audio();
 double fps();

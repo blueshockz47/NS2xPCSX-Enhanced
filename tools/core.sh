@@ -31,6 +31,9 @@ fi
 common=(-C "$core" -f Makefile.libretro -j "$jobs" DYNAREC=0 USE_ASYNC_CDROM=0
         USE_ASYNC_GPU=0 USE_ASYNC_SPU=0 HAVE_PHYSICAL_CDROM=0)
 if [[ "$mode" == host ]]; then
+    if [[ "$root/tools/core-host.exports" -nt "$core/pcsx_rearmed_libretro_ns2host.so" ]]; then
+        rm -f "$core/pcsx_rearmed_libretro_ns2host.so"
+    fi
     make "${common[@]}" platform=unix NO_UNDEF_CHECK=1 TARGET=pcsx_rearmed_libretro_ns2host.so "EXTRA_LDFLAGS=-Wl,--no-undefined,-version-script=$root/tools/core-host.exports"
     printf '%s\n' "$core/pcsx_rearmed_libretro_ns2host.so"
 else

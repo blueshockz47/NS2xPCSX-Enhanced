@@ -14,6 +14,7 @@
 #include "screen_size.h"
 #include "dpad_motion.h"
 #include "pad_mark.h"
+#include "psx_joycon.h"
 #include "header_layout.h"
 #include "page_repeat.h"
 #include "exit_confirm.h"
@@ -47,6 +48,11 @@
 using std::string;
 using std::vector;
 namespace {
+namespace jc=ns2ui::joycon;
+static_assert(jc::clickL==HidNpadButton_StickL && jc::clickR==HidNpadButton_StickR &&
+              jc::lsl==HidNpadButton_LeftSL && jc::lsr==HidNpadButton_LeftSR &&
+              jc::rsl==HidNpadButton_RightSL && jc::rsr==HidNpadButton_RightSR &&
+              jc::lsD==HidNpadButton_StickLDown && jc::rsD==HidNpadButton_StickRDown);
 constexpr int W=1280,H=720;
 const string home="sdmc:/switch/NS2xPCSX", saves=home+"/enhanced-saves", coverdir=home+"/covers", biosdir=home+"/bios", cacheDir=home+"/cache";
 constexpr unsigned stateLimit=32*1024*1024;
@@ -91,7 +97,10 @@ struct App {
  ns2ui::UiPixels pixels{W,H}; int libraryResolution=0;
  bool resolutionRejected=false; u64 lastUiFrame=0;
  std::array<uint32_t,80*45> ambient{}; int ambientTheme=-1;
- FT_Library ft=nullptr; FT_Face face=nullptr,wordmarkFace=nullptr; PadState pad{}; uint32_t* buf=nullptr; unsigned stride=0;
+ FT_Library ft=nullptr; FT_Face face=nullptr,wordmarkFace=nullptr; PadState pads[2]{};
+ jc::Side side[2]{}; jc::Buttons controls[2]{};
+ int menuPad=-1; u64 previousUi=0; bool heldPause=false,pauseEdge=false;
+ uint32_t* buf=nullptr; unsigned stride=0;
  vector<Game> local,nas, shown; vector<Cover> art; std::set<string> favorites; vector<string> recent;
  string query,notice; u64 noteUntil=0, deadline=0, gameHintStarted=0; int selected=0,category=0,theme=1,menu=0; bool grid=true,quit=false,sound=true;
  enum class Mode { Library, Settings, Playing, Pause, Cheats }; Mode mode=Mode::Library;
@@ -281,12 +290,51 @@ struct App {
      rect(x+l,y,r-l,h,mix(left,right,i*255/(segments-1)));
    }
  }
+ u64 sampleControllers(bool consume=false){
+   const auto before=menuPad;
+   const auto oldSide=before>=0?side[before]:jc::Side::Disconnected;
+   for(int i=0;i<2;++i){
+     padUpdate(&pads[i]);
+     const auto style=padGetStyleSet(&pads[i]);
+     side[i]=!padIsConnected(&pads[i])?jc::Side::Disconnected:
+       style==HidNpadStyleTag_NpadJoyLeft?jc::Side::Left:
+       style==HidNpadStyleTag_NpadJoyRight?jc::Side::Right:jc::Side::Full;
+     controls[i]=jc::map(side[i],padGetButtons(&pads[i]));
+   }
+   menuPad=jc::menuSlot(side[0],side[1]);
+   const bool stable=!consume&&menuPad>=0&&menuPad==before&&side[menuPad]==oldSide;
+   const u64 held=menuPad>=0?controls[menuPad].ui:0;
+   const bool pause=menuPad>=0&&controls[menuPad].pause;
+   const u64 pressed=stable?held&~previousUi:0;
+   pauseEdge=stable&&pause&&!heldPause;
+   previousUi=held;heldPause=pause;
+   return pressed;
+ }
+ void pairControllers(){
+   exitConfirm.reset();touchGate.suspend();pendingSearch=false;pendingTouch.clear();
+   const Result hold=hidSetNpadJoyHoldType(HidNpadJoyHoldType_Horizontal);
+   HidLaControllerSupportArg arg{};
+   hidLaCreateControllerSupportArg(&arg);
+   arg.hdr.player_count_min=2;arg.hdr.player_count_max=2;
+   arg.hdr.enable_single_mode=0;arg.hdr.enable_permit_joy_dual=0;
+   HidLaControllerSupportResultInfo info{};
+   const Result rc=hidLaShowControllerSupport(&info,&arg);
+   char line[120];
+   std::snprintf(line,sizeof line,"two-player pairing: result 0x%x, hold 0x%x, players %d",
+                 unsigned(rc),unsigned(hold),int(info.player_count));
+   mark(line);
+   sampleControllers(true);
+   if(R_SUCCEEDED(rc)&&info.player_count>=2)say("Two controllers ready for local play");
+   else say("Use HOME > Controllers > Change Grip/Order; press SL + SR on each.");
+ }
  void sampleBadge(u64 held){
-   const auto s=padGetStickPos(&pad,0);const auto t=now();
+   const auto t=now();
    const double dt=badgeTick&&t>=badgeTick?(t-badgeTick)/1e9:1./60.;
    badgeTick=t;
+   const auto stick=menuPad>=0?padGetStickPos(&pads[menuPad],0):HidAnalogStickState{};
+   const bool single=menuPad>=0&&jc::sideways(side[menuPad]);
    const auto d=badgeMotion.step(held&HidNpadButton_Left,held&HidNpadButton_Right,held&HidNpadButton_Up,held&HidNpadButton_Down,
-                                  s.x/32767.0,s.y/32767.0,dt);
+                                  single?0:stick.x/32767.0,single?0:stick.y/32767.0,dt);
    badgeX=d.x;badgeY=d.y;
  }
  void drawBadge(){
@@ -450,14 +498,14 @@ struct App {
    text(260,157,18,paused?clean(stem(playing.name)):"Customize NS2xPCSX and manage your library",c.dim,734);
    static const char* resolutionLabels[]={"Standard (720p)","1440p docked","4K docked"};
    const vector<string> labels=paused?vector<string>{"Resume game","Game screen size","Top crop","Save state","Load state","Cheats","Reset game","Return to library"}:
-       vector<string>{"Theme","Game audio","Game screen size","Touch controls","Game filter","FPS counter","3D resolution","Docked library resolution","Refresh NAS library","Rescan cover art"};
+       vector<string>{"Theme","Game audio","Game screen size","Touch controls","Game filter","FPS counter","3D resolution","Docked library resolution","Refresh NAS library","Rescan cover art","Pair two Joy-Con"};
    const vector<string> values=paused?vector<string>{"",ns2ui::screenNames[screenSize],ns2ui::topCropNames[topCrop],"","","","",""}:
-       vector<string>{c.name,sound?"On":"Off",ns2ui::screenNames[screenSize],touchEnabled?"On":"Off",bilinear?"2x Bilinear":"Nearest",showFps?"On":"Off",enhanced?"2x Enhanced":"Native",resolutionLabels[libraryResolution],"",""};
+       vector<string>{c.name,sound?"On":"Off",ns2ui::screenNames[screenSize],touchEnabled?"On":"Off",bilinear?"2x Bilinear":"Nearest",showFps?"On":"Off",enhanced?"2x Enhanced":"Native",resolutionLabels[libraryResolution],"","","Open controller pairing"};
    text(260,188,16,paused?"PLAY & SAVE":"DISPLAY & INPUT",c.accent);
    const int split=paused?5:8;
-   text(260,paused?387:486,16,paused?"GAME SESSION":"LIBRARY",c.accent);
+   text(260,paused?387:462,16,paused?"GAME SESSION":"LIBRARY",c.accent);
    for(size_t i=0;i<labels.size();++i){
-     int y=199+static_cast<int>(i)*33+(static_cast<int>(i)>=split?31:0);
+     int y=(paused?199:196)+static_cast<int>(i)*(paused?33:31)+(static_cast<int>(i)>=split?(paused?31:28):0);
      glass(260,y,760,30,12,menu==static_cast<int>(i));
      if(menu==static_cast<int>(i))rounded(264,y+5,4,20,2,c.accent);
      text(280,y+22,21,labels[i],c.fg,440);
@@ -551,8 +599,10 @@ struct App {
    if(!a)return;
    rounded(380,43,520,62,16,0x0a1422,a*228/255);
    rounded(397,47,486,3,1,0x91e2e8,a);
-   key(400,59,108,"L + R + +",true,a);
-   text(524,84,24,"Open in-game menu",0xffffff,370,a);
+   const bool single=menuPad>=0&&jc::sideways(side[menuPad]);
+   const int keyWidth=single?174:108;
+   key(400,59,keyWidth,single?"SL + SR + Stick":"L + R + +",true,a);
+   text(415+keyWidth,84,24,"Open in-game menu",0xffffff,460-keyWidth,a);
  }
  void scanDir(const string& dir,int depth) {
    if(depth>4||local.size()>=2048)return;
@@ -787,18 +837,18 @@ struct App {
    button(HidNpadButton_ZL,RETRO_DEVICE_ID_JOYPAD_L2);button(HidNpadButton_ZR,RETRO_DEVICE_ID_JOYPAD_R2);
    return out;
  }
- void frame(u64 held){
+ void frame(){
    const u64 period=static_cast<u64>(1000000000.0/psx::fps());
    const u64 t=now();
    if(t<deadline)return;
    if(t-deadline>period*3)deadline=t;
-   const auto buttons=controller(held);
+   const auto p1=controller(controls[0].game),p2=controller(controls[1].game);
    // A brief display stall need not permanently lose an emulation frame.
    // Cap catch-up work to two frames and retain the original game clock.
    for(int step=0;step<2&&t>=deadline;++step){
      deadline+=period;
      if(frames==0)mark("entering first emulation frame");
-     try{psx::tick(buttons);}catch(...){mark("core frame failed");stopGame();say("The game stopped. See launch.log.");return;}
+     try{psx::tick(p1,p2);}catch(...){mark("core frame failed");stopGame();say("The game stopped. See launch.log.");return;}
      ++frames;if(frames==1){gameHintStarted=now();mark("first emulation frame returned");}
      if(!attemptedAudio&&frames==8)audioStart();
      if(showFps)fpsDisplay.frame(now());
@@ -819,9 +869,8 @@ struct App {
    constexpr u64 shoulder=HidNpadButton_L|HidNpadButton_R;
    if(mode!=Mode::Library){pageRepeat.suspend((held&shoulder)!=0);exitConfirm.reset();}
    if(mode==Mode::Playing){
-     constexpr u64 combo=HidNpadButton_L|HidNpadButton_R|HidNpadButton_Plus;
-     if((held&combo)==combo&&(press&combo)){mode=Mode::Pause;gameHintStarted=0;menu=0;fpsDisplay.reset();fpsStart=0;fpsFrames=0;audioStop();return;}
-     frame(held);return;
+     if(pauseEdge){mode=Mode::Pause;gameHintStarted=0;menu=0;fpsDisplay.reset();fpsStart=0;fpsFrames=0;audioStop();return;}
+     frame();return;
    }
    if(mode==Mode::Cheats){
      if(press&HidNpadButton_B){mode=Mode::Pause;noteUntil=0;return;}
@@ -838,7 +887,7 @@ struct App {
    }
    if(mode==Mode::Settings||mode==Mode::Pause){
      bool pause=mode==Mode::Pause;
-     const int count=pause?8:10;
+     const int count=pause?8:11;
      if(press&HidNpadButton_Up)menu=(menu+count-1)%count;
      if(press&HidNpadButton_Down)menu=(menu+1)%count;
      if(press&HidNpadButton_B || ((press&HidNpadButton_A)&&pause&&menu==0)){
@@ -886,6 +935,7 @@ struct App {
          if(menu==3){touchEnabled=!touchEnabled;touchGate.suspend();pendingTouch.clear();}
          if(menu==8)refreshNas();
          if(menu==9){art.clear();say("Cover cache refreshed");}
+         if(menu==10)pairControllers();
        }
      }
      return;
@@ -924,7 +974,7 @@ struct App {
    const Result result=swkbdShow(&keyboard,value,sizeof value);
    swkbdClose(&keyboard);
    // Consume applet-close buttons before returning to library input.
-   padUpdate(&pad);
+   sampleControllers(true);
    if(R_SUCCEEDED(result)){query=value;selected=0;rebuild();}
  }
  void readTouch(u64 pressed) {
@@ -1015,11 +1065,12 @@ struct App {
    }
    if(FT_New_Face(ft,"romfs:/OpenSans-Semibold.ttf",0,&wordmarkFace))wordmarkFace=nullptr;
    if(!openFramebuffer({W,H})){mark("framebuffer create failed");return 3;}
-   padConfigureInput(1,HidNpadStyleSet_NpadStandard);padInitializeDefault(&pad);hidInitializeTouchScreen();
-   restore();scan();padUpdate(&pad);
+   padConfigureInput(2,HidNpadStyleSet_NpadStandard);
+   padInitialize(&pads[0],HidNpadIdType_No1,HidNpadIdType_Handheld);
+   padInitialize(&pads[1],HidNpadIdType_No2);hidInitializeTouchScreen();
+   restore();scan();sampleControllers(true);
    while(appletMainLoop()&&!quit){
-     poll();padUpdate(&pad);
-     const u64 pressed=padGetButtonsDown(&pad),held=padGetButtons(&pad);
+     poll();const u64 pressed=sampleControllers(),held=previousUi;
      if(!core)sampleBadge(held);
      input(pressed,held);readTouch(pressed);
      if(!syncFramebuffer()){mark("framebuffer resize failed");return 4;}

@@ -4,11 +4,11 @@
 
 PlayStation (PS1) emulator for **Nintendo Switch 2** running in **kaiHEN**. Browse your games from the SD card or NAS with a controller or touchscreen.
 
-**Current test build: v0.1.7.** The Switch 2 build and automated checks passed. Real-game performance, compatibility, and live NAS play still need hardware testing.
+**Current test build: v0.1.8.** The Switch 2 build and automated checks passed. Real-game performance, compatibility, and live NAS play still need hardware testing.
 
 ## Quick start
 
-1. Copy the `switch` folder from `NS2xPCSX-v0.1.7-test.zip` to the root of your SD card. The app should be at `/switch/NS2xPCSX/NS2xPCSX.nro`. If you already have the app, replace only the `.nro` to keep your saves and settings.
+1. Copy the `switch` folder from `NS2xPCSX-v0.1.8-test.zip` to the root of your SD card. The app should be at `/switch/NS2xPCSX/NS2xPCSX.nro`. If you already have the app, replace only the `.nro` to keep your saves and settings.
 2. Put your own **512 KiB PS1 BIOS dump** in `/switch/NS2xPCSX/bios/`. Recommended filenames: `scph5500.bin`, `scph5501.bin`, or `scph5502.bin`.
 3. Put your own game images in `/roms/ps1/`. The library reads **CHD, CUE/BIN, PBP, and ISO**. For CUE/BIN, keep the files together and select the CUE.
 4. Open **NS2xPCSX** in kaiHEN. Try one local game before setting up the NAS.
@@ -52,6 +52,12 @@ Use your NAS IPv4 address and a dedicated read-only account. Leave `folder=` bla
 In the library, open **Y → Refresh NAS library**, then switch to the **NAS** category. The app copies one standalone **CHD or PBP** (up to **900 MiB**) to the SD card before play. Keep enough free space for the whole disc. **B** cancels the copy, and the app never writes to the NAS. Relaunching the same NAS game in one app session can reuse its SD copy after checking that the NAS file still matches. The copy is removed when you exit normally or switch to another NAS game.
 
 </details>
+
+### Local two-player play
+
+Open **Y → Settings → Pair two Joy-Con**. Detach both controllers and hold them sideways, then press **SL + SR** on each separately, in player order. If the pairing popup cannot open, use **HOME → Controllers → Change Grip/Order** instead. A left/right pair registered as a single controller still counts as one player.
+
+Choose the local two-player mode in a game that supports it. A sideways stick acts as the PS1 D-pad, the four face buttons map by position, SL/SR are L1/R1, the physical + or − button is Start, and stick click is Select. The original L (or R) and ZL (or ZR) act as L2 and R2. **SL + SR + stick click** opens the in-game menu from the controller operating the app (normally Player 1). Full controllers keep their original controls. This uses the two standard digital PS1 ports, not a Multitap or online play.
 
 ## Default performance and sound
 
