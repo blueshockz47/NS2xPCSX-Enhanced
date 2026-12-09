@@ -8,6 +8,14 @@ A PlayStation (PS1) emulator for Nintendo Switch 2, powered by PCSX ReARMed. Des
 
 [**Download v1.0.0-Stable (ZIP)**](https://github.com/blueshockz47/NS2xPCSX-Enhanced/releases/download/v1.0.0-Stable/NS2xPCSX-v1.0.0-Stable.zip) · [Release notes](https://github.com/blueshockz47/NS2xPCSX-Enhanced/releases/tag/v1.0.0-Stable) · [Installation](#quick-start) · [NAS setup](#nas-setup)
 
+## Screenshots
+
+<p align="center">
+  <a href="2026120907261700-5B6B09D4C1115282F7A4DD81E1281631L.jpeg"><img src="2026120907261700-5B6B09D4C1115282F7A4DD81E1281631L.jpeg" width="48%" alt="NS2xPCSX screenshot 1"></a>
+  <a href="2026120907262800-5B6B09D4C1115282F7A4DD81E1281631L.jpeg"><img src="2026120907262800-5B6B09D4C1115282F7A4DD81E1281631L.jpeg" width="48%" alt="NS2xPCSX screenshot 2"></a>
+  <a href="2026120907263700-5B6B09D4C1115282F7A4DD81E1281631L.jpeg"><img src="2026120907263700-5B6B09D4C1115282F7A4DD81E1281631L.jpeg" width="48%" alt="NS2xPCSX screenshot 3"></a>
+</p>
+
 ## Features
 
 - Modern animated XMB-style interface with sharp typography and optional still background.
