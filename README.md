@@ -2,21 +2,30 @@
 
 # NS2xPCSX
 
-PlayStation (PS1) emulator for Nintendo Switch 2, powered by PCSX ReARMed. Runs from hbmenu under kaiHEN.
+A PlayStation (PS1) emulator for Nintendo Switch 2, powered by PCSX ReARMed. Designed for a clean, controller-friendly experience with local and NAS game libraries.
 
-[**Download v1.0.0-Stable (ZIP)**](https://github.com/blueshockz47/NS2xPCSX-Enhanced/releases/download/v1.0.0-Stable/NS2xPCSX-v1.0.0-Stable.zip) · [Release notes](https://github.com/blueshockz47/NS2xPCSX-Enhanced/releases/tag/v1.0.0-Stable) · [Install](#quick-start) · [What's new](#whats-new-in-v100-stable) · [Two-player setup](#two-player-setup) · [NAS setup](#nas-setup) · [Build from source](#build-from-source)
+**v1.0.0-Stable** · Nintendo Switch 2 · GPL-2.0-or-later
 
-**v1.0.0-Stable** is the first GitHub release. The native build and automated checks passed. Touch, Joy-Con pairing, docked 4K, and real-game performance still need console testing.
+[**Download v1.0.0-Stable (ZIP)**](https://github.com/blueshockz47/NS2xPCSX-Enhanced/releases/download/v1.0.0-Stable/NS2xPCSX-v1.0.0-Stable.zip) · [Release notes](https://github.com/blueshockz47/NS2xPCSX-Enhanced/releases/tag/v1.0.0-Stable) · [Installation](#quick-start) · [NAS setup](#nas-setup)
 
-## What's new in v1.0.0-Stable
+## Features
 
-| Feature | How to use it |
-| --- | --- |
-| **Animated XMB-style background** | Set **Settings → Display → XMB wave motion** to **Still** if you prefer no movement. |
-| **Sharper text and menus** | Press **L/R** in Settings to switch between **Display**, **Playback**, **Controls**, and **Library**. The header has a PlayStation-style controller graphic and no resolution label. |
-| **Optional 1440p or 4K UI** | While docked, try **Display → Docked library resolution**. This changes the library and Settings only, not game rendering. The default is 720p. |
-| **Touch search only** | Tap the search bar or press **−** to open the native keyboard. Touch search is always on. Games, scrolling, and menus use the controller. |
-| **Local two-player Joy-Con** | **Pair two Joy-Con** is the only option in **Settings → Controls**. Pair each controller separately to play with one sideways Joy-Con per player. |
+- Modern animated XMB-style interface with sharp typography and optional still background.
+- PS1 game library with cover art, search, list and grid views.
+- CHD, CUE/BIN, PBP and ISO support for local games.
+- Memory-card saves, save states and offline cheats.
+- Configurable image filtering, FPS counter and game audio.
+- Local two-player support with separately paired Joy-Con.
+- Read-only SMB NAS library with SD caching for supported games.
+- Optional docked 1440p or 4K library interface (not game rendering).
+
+**Compatibility:** Native build and automated checks passed. Touch, Joy-Con pairing, docked 4K and real-game performance still require console validation. Performance varies by game.
+
+## Requirements
+
+- Nintendo Switch 2 with a compatible kaiHEN / hbmenu environment.
+- SD card with sufficient free space.
+- Your own legally obtained PS1 BIOS and game dumps.
 
 ## Quick start
 
@@ -32,6 +41,7 @@ PlayStation (PS1) emulator for Nintendo Switch 2, powered by PCSX ReARMed. Runs 
 | Button | Action |
 | --- | --- |
 | **A** | Play or select |
+| **−** or tap search bar | Search |
 | **+** | Switch List/Grid |
 | **L/R** | Change library page or Settings tab |
 | **ZL/ZR** | Change library category |
@@ -101,7 +111,6 @@ This checks text widths and grayscale hinting at the standard, 1440p, and 2160p 
 - **[PCSX ReARMed](https://github.com/libretro/pcsx_rearmed)** and upstream **PCSX** contributors: PS1 emulation.
 - **[Libretro Database](https://github.com/libretro/libretro-database)**, **Redump**, and original cheat authors: [disc metadata and cheat catalog](assets/psx-cheats-NOTICE.txt). The catalog is shipped separately under CC BY-SA 4.0.
 - **[libsmb2](https://github.com/sahlberg/libsmb2)** and **[stb](https://github.com/nothings/stb)**: NAS access and cover decoding. The interface and launcher typography use **Open Sans** ([Apache 2.0](assets/fonts/OpenSans-Apache-2.0.txt), [notice](assets/fonts/NOTICE.txt)).
-
 
 ## License
 
